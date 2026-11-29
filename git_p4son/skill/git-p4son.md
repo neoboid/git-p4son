@@ -334,6 +334,11 @@ report goes to stderr: `Job stack:` lists the steps it failed in, then comes the
 such as the command that resumes. Follow `Next:` rather than guessing a fix, and ask the user before anything that
 touches Perforce.
 
+`--output json` (before the command) prints a JSON object per event instead, for when you parse the output: each
+step's `job_start` and `job_end`, its status and message, and the failure in the last `job_end`. A command's result
+still prints as plain lines among them, as `--porcelain` prints it, so take only the lines starting with `{` as
+events. Prefer `--porcelain` alone where a command has it.
+
 ## When something refuses
 
 - **The workspace is not clean.** Commit or stash first; untracked files count. Park something unrelated, like a

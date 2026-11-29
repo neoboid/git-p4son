@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -10,8 +11,11 @@ import time
 import unittest
 from unittest import mock
 
+from typing import cast
+
 from git_p4son.jobs import ok, run_job
 from git_p4son.log import Log, _truncate_to_terminal_width, log, plural
+from git_p4son.render import TerminalRenderer
 from tests.helpers import stray_lines
 
 
@@ -91,6 +95,28 @@ class TestMessageDuringCommand(unittest.TestCase):
     def test_a_command_line_left_open_without_a_spinner(self):
         self.assertEqual(self.run_command(lambda log: log.info('message'), spin=False),
                          ['> p4 sync -n //ws/...@100', 'message', 'after'])
+
+
+class TestJsonOutput(unittest.TestCase):
+    def kinds(self, verbose):
+        json_log = Log()
+        json_log.set_output('json')
+        json_log.verbose_mode = verbose
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            json_log.command('p4 -x - add')
+            json_log.stdin('a.txt\n')
+            json_log.command_result(
+                0, ['//depot/a.txt#1 - opened for add'], [])
+        records = [json.loads(line) for line in out.getvalue().splitlines()]
+        return [record['kind'] for record in records], records[-1]
+
+    def test_stdin_shows_only_when_verbose_and_command_output_never(self):
+        self.assertEqual(self.kinds(verbose=False)[
+                         0], ['command', 'command_end'])
+        kinds, end = self.kinds(verbose=True)
+        self.assertEqual(kinds, ['command', 'stdin', 'command_end'])
+        self.assertEqual((end['returncode'], 'stdout' in end,
+                         'stderr' in end), (0, False, False))
 
 
 class TestPlural(unittest.TestCase):
@@ -181,8 +207,10 @@ class TestCommandTruncation(unittest.TestCase):
 
         log.command(command, truncate_for_spinner=True)
 
-        self.assertIn(' ... ', log.terminal._spinner_line)
-        self.assertEqual(log.terminal._spinner_final_line, f'> {command}')
+        self.assertIn(' ... ', cast(
+            TerminalRenderer, log.terminal)._spinner_line)
+        self.assertEqual(
+            cast(TerminalRenderer, log.terminal)._spinner_final_line, f'> {command}')
 
 
 class TestStrayLines(unittest.TestCase):

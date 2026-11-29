@@ -2,6 +2,7 @@
 
 import os
 import tomllib
+from collections.abc import Sequence
 from typing import Any, TypeVar
 
 from . import CONFIG_DIR
@@ -79,6 +80,17 @@ def get_setting(workspace_dir: str, section: str, key: str, expected: type[_Valu
     if not _has_type(value, expected):
         raise ConfigError(f'{section}.{key} in config.toml must be '
                           f'{_TYPE_DESCRIPTIONS[expected]}')
+    return value
+
+
+def get_choice(workspace_dir: str, section: str, key: str, choices: Sequence[str], default: str) -> str:
+    """Return config[section][key], one of choices, or default when unset.
+
+    Raises ConfigError when the value is not one of choices."""
+    value = get_setting(workspace_dir, section, key, str, default)
+    if value not in choices:
+        raise ConfigError(
+            f'{section}.{key} in config.toml must be one of {", ".join(choices)}, not "{value}"')
     return value
 
 

@@ -11,11 +11,11 @@ the parsed arguments, often a `Job` dataclass of typed options with a `from_args
 
 git-p4son is configured in `.git-p4son/config.toml`, not by environment variables. A setting that lasts is a key there,
 read with `config.get_setting` and written with `config.set_setting_in_place`, and a command line option overrides it
-for one run, as `--backend` overrides `core.backend`. A new setting goes in `config.toml`, with an option where one run
-may want another value, and never in a new environment variable. Environment variables are left for what no setting
-can be: the token a git-p4son holding the lock hands the git-p4son a hook starts (`_GIT_P4SON_LOCK`). What another tool
-already knows is asked of it, as the jj completion scripts ask jj for its aliases. A switch for the test runs is a
-pytest option, such as `--require`, in `tests/conftest.py`.
+for one run, as `--output` overrides `core.output` and `--backend` `core.backend`. A new setting goes in `config.toml`,
+with an option where one run may want another value, and never in a new environment variable. Environment variables are
+left for what no setting can be: the token a git-p4son holding the lock hands the git-p4son a hook starts
+(`_GIT_P4SON_LOCK`). What another tool already knows is asked of it, as the jj completion scripts ask jj for its
+aliases. A switch for the test runs is a pytest option, such as `--require`, in `tests/conftest.py`.
 
 ## Commands
 
@@ -175,8 +175,8 @@ pytest option, such as `--require`, in `tests/conftest.py`.
 - **`init.py`** - The `init` command, `InitJob`: checks it runs in a Perforce workspace, then asks for the depot root,
   writable mode, split users, the Claude Code skill and, with jj 0.41 or newer, colocating jj and the `jj p4son` alias,
   each a `Question` with a key (`depot-root`, `writable-mode`, `split-self`, `claude-skill`, `jj-colocate`, `jj-alias`,
-  `sync-branch`) that `--answer KEY=VALUE` answers up front through `jobs.given_answers`. An unanswered question
-  keeps the setting or skips the offer; the depot root stops with a note naming its `--answer`. It sets
+  `sync-branch`) that `--answer KEY=VALUE` answers up front through `jobs.given_answers`. An unanswered question, as
+  in JSON output, keeps the setting or skips the offer; the depot root stops with a note naming its `--answer`. It sets
   up `.gitignore` (from `.p4ignore` if present), creates the git repo with a first commit, records `[sync] branch` (in a
   new repo the branch `HEAD` is on; in an existing one `main` first, then `HEAD`'s branch, then a menu), runs `jj git
   init --colocate` last if asked to in an existing repo (a new one lists it as a next step, after the user's first
@@ -483,15 +483,16 @@ looks. The flow is job -> `log` call -> event in the job tree -> each sink.
 - **`log.py`** - The `log` singleton, through which all user-facing output goes, but for a command's result, such as
   `alias show`'s changelist or `list-changes`' list, which is printed directly, so `log.quiet` leaves it: warning and
   error lines, info lines, file changes, command lines with a spinner and their results, child process output and
-  elapsed times, each an event in the current job. `log.quiet()` scopes quiet mode, which silences the terminal, to a
-  block; the events are still sent, marked quiet. `plural` formats counts.
+  elapsed times, each an event in the current job. `set_output` picks the terminal's renderer. `log.quiet()` scopes
+  quiet mode, which silences the terminal, to a block; the events are still sent, marked quiet. `plural` formats counts.
 
 - **`render.py`** - The sinks. `TerminalRenderer` draws the events flat, as git-p4son always has, a job that started
-  others getting a second heading for its result, or as a tree indented by depth, with a spinner on an open command
-  line. It ends the run with its report: the items jobs reported, under their titles, the command's
-  result and every warning, or, on stderr, the failure, with what was done before it, the job stack and the items each
-  job attached, the error and the advice under `Next:`. Writes to stderr flush stdout first, so merged streams keep
-  their order.
+  others getting a second heading for its result, or as a tree indented by depth (`--output tree`), with a spinner on an
+  open command line. It ends the run with its report: the items jobs reported, under their titles, the command's result
+  and every warning, or, on stderr, the failure, with what was done before it, the job stack and the items each job
+  attached, the error and the advice under `Next:`. Writes to stderr flush stdout first, so merged streams keep their
+  order. `JsonLinesRenderer` (`--output json`) writes each event as a JSON object, leaving out what commands printed,
+  and answers no question, so an agent answers up front by the question's key.
 
 - **`report.py`** - Report items, what a job tells about what it did or how it failed, as data of a shape the frontends
   draw: `Fact` (a labelled value), `Items` (a labelled list of lines), `Files` (files, each with its change) and `Table`

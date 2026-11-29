@@ -1,21 +1,25 @@
 """Structured output: all user-facing output goes through the `log` singleton, but for a command's result.
 
-Each call becomes an event in the tree of jobs (events.py), which the sinks render (render.py): the terminal. A result, such as `alias show`'s changelist or `list-changes`' list, is
+Each call becomes an event in the tree of jobs (events.py), which the sinks render (render.py): the terminal, as text,
+a tree or JSON lines. A result, such as `alias show`'s changelist or `list-changes`' list, is
 printed directly, so `log.quiet` leaves it."""
 
 import contextlib
 import threading
 from collections.abc import Iterator
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal, get_args
 
 from .events import Tree
 from .questions import Question
-from .render import Color, TerminalRenderer, truncate_to_terminal_width
+from .render import Color, Frontend, JsonLinesRenderer, TerminalRenderer, truncate_to_terminal_width
 
 __all__ = ['Color', 'Log', 'log', 'plural']
 
 _truncate_to_terminal_width = truncate_to_terminal_width
+
+OutputMode = Literal['text', 'tree', 'json']
+OUTPUT_MODES: tuple[OutputMode, ...] = get_args(OutputMode)
 
 # Lines of a command's captured output an event keeps.
 _KEPT_OUTPUT_LINES = 500
@@ -41,7 +45,7 @@ class Log:
     def __init__(self) -> None:
         # Silences stdout, which shell completion reserves for candidates.
         self.quiet_mode: bool = False
-        self.terminal = TerminalRenderer()
+        self.terminal: Frontend = TerminalRenderer()
         self.tree = Tree([self.terminal])
 
     @property
@@ -55,6 +59,18 @@ class Log:
     @property
     def _spinner_thread(self) -> threading.Thread | None:
         return self.terminal._spinner_thread
+
+    def set_output(self, mode: OutputMode) -> None:
+        """Render the terminal's events as flat text, an indented tree or JSON lines."""
+        terminal: Frontend
+        if mode == 'json':
+            terminal = JsonLinesRenderer()
+        else:
+            terminal = TerminalRenderer(tree=mode == 'tree')
+        terminal.verbose = self.terminal.verbose
+        self.tree.sinks = [
+            terminal if sink is self.terminal else sink for sink in self.tree.sinks]
+        self.terminal = terminal
 
     def answer(self, question: Question) -> str | None:
         """The terminal's answer to question, at the current job's depth; None if it cannot ask, or input ended."""

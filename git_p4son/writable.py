@@ -11,6 +11,7 @@ from .common import CommandError
 from .words import command
 from .config import get_setting, set_setting_in_place
 from .git import list_tracked_files
+from .jobs import Result, job, ok
 from .log import log, plural
 from .perforce import P4ClientSpec, get_client_spec, opened_lookup, p4_get_opened_files
 
@@ -87,44 +88,55 @@ def _tracked_paths(workspace_dir: str, revision: str,
             for rel in list_tracked_files(workspace_dir, revision) if not skip(rel)]
 
 
-def _change_modes(paths: list[str], writable: bool) -> None:
+def _change_modes(paths: list[str], writable: bool) -> Result[None]:
     start = time.monotonic()
     changed = _set_user_write(paths, writable)
     log.elapsed(timedelta(seconds=time.monotonic() - start))
     outcome = 'made writable' if writable else 'made read-only'
-    log.success(f'{changed} of {plural(len(paths), "tracked file")} {outcome}')
+    return ok(f'{changed} of {plural(len(paths), "tracked file")} {outcome}')
 
 
-def _apply_on(workspace_dir: str, revision: str) -> None:
+@job('Making git-tracked files writable')
+def _apply_on(workspace_dir: str, revision: str) -> Result[None]:
     """Make every tracked file writable."""
-    log.heading('Making git-tracked files writable')
-    _change_modes(_tracked_paths(workspace_dir, revision), True)
+    return _change_modes(_tracked_paths(workspace_dir, revision), True)
 
 
-def _checked_client_spec(workspace_dir: str) -> P4ClientSpec:
-    """The workspace's client spec, under a heading.
+@job('Checking Perforce workspace')
+def _checked_client_spec(workspace_dir: str) -> Result[P4ClientSpec]:
+    """The workspace's client spec.
 
     Raises CommandError outside a Perforce workspace, and for a client spec with the allwrite option."""
-    log.heading('Checking Perforce workspace')
     spec = get_client_spec(workspace_dir)
     if not spec:
         raise CommandError('Not inside a Perforce workspace. '
                            'Is Perforce installed and configured?')
-    log.success(spec.name)
     check_not_allwrite(spec)
-    return spec
+    return ok(spec.name, spec)
 
 
-def _apply_off(spec: P4ClientSpec, workspace_dir: str, revision: str) -> None:
-    """Make tracked files read-only, except those opened in Perforce."""
+@job('Checking files opened in Perforce')
+def _opened(spec: P4ClientSpec, workspace_dir: str) -> Result[dict[str, str]]:
     # Opened files keep their write bit. The whole client is queried, not just the depot root.
-    log.heading('Checking files opened in Perforce')
     opened = dict(p4_get_opened_files(f'//{spec.name}', workspace_dir))
-    log.success(f'{plural(len(opened), "file")} opened')
+    return ok(f'{plural(len(opened), "file")} opened', opened)
 
-    log.heading('Making git-tracked files read-only')
-    paths = _tracked_paths(workspace_dir, revision, opened_lookup(opened))
-    _change_modes(paths, False)
+
+@job('Making git-tracked files read-only')
+def _make_read_only(opened: dict[str, str], workspace_dir: str, revision: str) -> Result[None]:
+    """Make tracked files read-only, except those opened in Perforce."""
+    return _change_modes(_tracked_paths(workspace_dir, revision, opened_lookup(opened)), False)
+
+
+@job('Writable mode')
+def _show(workspace_dir: str) -> Result[None]:
+    return ok('on' if is_writable_mode(workspace_dir) else 'off')
+
+
+@job('Setting writable mode')
+def _set(workspace_dir: str, enabled: bool) -> Result[None]:
+    set_writable_mode(workspace_dir, enabled)
+    return ok('on' if enabled else 'off')
 
 
 def writable_command(args: argparse.Namespace) -> int:
@@ -132,8 +144,7 @@ def writable_command(args: argparse.Namespace) -> int:
     workspace_dir = args.workspace_dir
 
     if args.writable_action is None:
-        log.heading('Writable mode')
-        log.success('on' if is_writable_mode(workspace_dir) else 'off')
+        _show(workspace_dir)
         return 0
 
     enabled = is_writable_mode(
@@ -141,12 +152,10 @@ def writable_command(args: argparse.Namespace) -> int:
     # The off path reads the client spec first, so an allwrite workspace is refused before the setting changes.
     spec = None if enabled else _checked_client_spec(workspace_dir)
     if args.writable_action != 'apply':
-        log.heading('Setting writable mode')
-        set_writable_mode(workspace_dir, enabled)
-        log.success('on' if enabled else 'off')
+        _set(workspace_dir, enabled)
     revision = args.backend.revision
     if spec is None:
         _apply_on(workspace_dir, revision)
     else:
-        _apply_off(spec, workspace_dir, revision)
+        _make_read_only(_opened(spec, workspace_dir), workspace_dir, revision)
     return 0

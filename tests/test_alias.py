@@ -111,9 +111,10 @@ class TestAliasNewAndList(WorkspaceTestCase):
         with captured_output() as out:
             alias_list_command(
                 cli_args(['alias', 'list'], workspace_dir=self.ws))
-        heading, *lines = out.getvalue().lstrip('\n').splitlines()
+        heading, *lines, status = out.getvalue().lstrip('\n').splitlines()
         self.assertEqual(heading, '# Listing aliases')
-        return lines
+        # The result first, then the aliases the Aliases item lists.
+        return [status.removeprefix('[ok] '), *(line.strip() for line in lines if line != 'Aliases:')]
 
     def test_new_aliases_are_listed_in_name_order(self):
         self.assertEqual(self._new('200', 'feature-b'), 0)
@@ -211,8 +212,8 @@ class TestAliasClean(WorkspaceTestCase):
         return list_changelist_aliases(self.ws)
 
     def _report(self, out):
-        """What alias clean printed from its first heading on."""
-        return out[out.index('# '):]
+        """What alias clean printed from its first alias on."""
+        return out.partition('# Alias clean\n\n')[2]
 
     def test_deletes_the_aliases_whose_changelist_is_not_pending(self):
         out = self.run_command(alias_clean_command, ['alias', 'clean'])
@@ -245,9 +246,9 @@ class TestAliasClean(WorkspaceTestCase):
                         side_effect=[PermissionError('boom'), None]):
             out = self.p4son_fails('alias', 'clean', '--porcelain',
                                    message='^Failed to delete 1 alias$')
-        # captured_output takes stderr too, where the errors go.
-        self.assertEqual(out, '[err] boom\nfailed deleted 103\nkept pending 101\ndeleted submitted 102\n'
-                         '[err] Failed to delete 1 alias\n')
+        # captured_output takes stderr too, where the error goes.
+        self.assertEqual(
+            out, '[err] boom\nfailed deleted 103\nkept pending 101\ndeleted submitted 102\n[err] Failed to delete 1 alias\n')
 
     def test_porcelain_unclear_answer_reaches_the_error(self):
         fake_run = self.p4.run
@@ -259,8 +260,8 @@ class TestAliasClean(WorkspaceTestCase):
         with mock.patch('git_p4son.perforce.run', side_effect=run):
             out = self.p4son_fails('alias', 'clean', '--porcelain',
                                    message='CL 101 is pending\n101 - something unexpected.')
-        self.assertEqual(out, 'deleted deleted 103\n[err] Cannot tell whether CL 101 is pending\n'
-                         '101 - something unexpected.\n')
+        self.assertEqual(
+            out, 'deleted deleted 103\n[err] Cannot tell whether CL 101 is pending\n101 - something unexpected.\n')
 
     def test_goes_on_past_a_failed_delete(self):
         with mock.patch('git_p4son.alias.delete_changelist_alias',
@@ -269,12 +270,12 @@ class TestAliasClean(WorkspaceTestCase):
                                    message='^Failed to delete 1 alias$')
         self.assertEqual([c.args[0] for c in mock_delete.call_args_list],
                          ['deleted', 'submitted'])
-        self.assertIn('# deleted -> CL 103\n[err] boom\n', out)
+        self.assertIn(
+            '# deleted -> CL 103\n[err] boom\n[warn] Not deleted, CL 103 is not pending\n', out)
         self.assertIn(
             '# submitted -> CL 102\n[ok] Deleted, CL 102 is not pending\n', out)
-        self.assertTrue(out.endswith(
-            '# Alias clean done\n[warn] Deleted 1 alias, kept 1, failed to delete 1\n\n'
-            '# git p4son alias failed\nJob stack:\n  Alias clean done\n    [err] Failed to delete 1 alias\n'))
+        self.assertTrue(out.endswith('\n# git p4son alias failed\nJob stack:\n  Alias clean\n'
+                                     '    Done: Deleted 1 alias, kept 1\n    [err] Failed to delete 1 alias\n'), out)
 
     def test_a_failed_lookup_stops_at_its_alias(self):
         fake_run = self.p4.run
@@ -312,7 +313,7 @@ class TestAliasClean(WorkspaceTestCase):
             delete_changelist_alias(name, self.ws)
         out = self.run_command(alias_clean_command, ['alias', 'clean'])
         self.assertIn(
-            '# Alias clean done\n[ok] No changelist aliases to clean\n', out)
+            '# Alias clean\n[ok] No changelist aliases to clean\n', out)
         self.assertEqual(self.p4.calls, [])
 
 
@@ -384,10 +385,10 @@ class TestAliasCleanNormalizesNames(WorkspaceTestCase):
                          '.hidden.toml', 'feat.toml', 'head-1.toml', 'head-2.toml'])
         self.assertEqual(sorted(os.listdir(self.old_store)),
                          ['.DS_Store', 'feat~'])
-        self.assertIn('# Lowercasing alias names\nBranch -> branch-1\nFeat -> feat\nHEAD -> head-1\n'
-                      'Last-Synced -> last-synced-1\n[ok] Renamed 4 aliases to lowercase\n', out)
+        self.assertIn('# Lowercasing alias names\nRenamed:\n  Branch -> branch-1\n  Feat -> feat\n  HEAD -> head-1\n'
+                      '  Last-Synced -> last-synced-1\n[ok] Renamed 4 aliases to lowercase\n', out)
         self.assertIn(
-            '# Moving old aliases\nHEAD -> head-2\n[ok] Moved 1 alias to .git-p4son/aliases/\n', out)
+            '# Moving old aliases\nMoved:\n  HEAD -> head-2\n[ok] Moved 1 alias to .git-p4son/aliases/\n', out)
         self.assertIn(
             '# last-synced-1\n[ok] Deleted, it holds no changelist\n', out)
         self.assertIn(

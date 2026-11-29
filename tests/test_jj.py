@@ -1114,8 +1114,8 @@ class TestJjPerCommit(JjP4RepoTestCase):
         working = self.working()
         self.p4son('review', 'branch', '-m', 'Feature', '-b', 'main')
         self.assertEqual(len(self.shelves()), 2)
-        self.assertEqual(self.p4son('alias', 'list').splitlines()[-1],
-                         f'feat -> CL 101, jj change {self.describe("feat", "change_id")[:8]}')
+        self.assertIn(f'Aliases:\n  feat -> CL 101, jj change {self.describe("feat", "change_id")[:8]}\n',
+                      self.p4son('alias', 'list'))
         self.assert_restored(working, self.FILES)
 
     def test_review_takes_the_working_change_and_puts_its_files_back(self):

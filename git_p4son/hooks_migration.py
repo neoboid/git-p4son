@@ -9,7 +9,9 @@ from typing import Any
 from . import CONFIG_DIR
 from .common import CommandError
 from .config import ConfigError, load_config
-from .log import log
+from .jobs import Result, attach, run_job, warn
+from .log import log, plural
+from .report import Items
 from .toml_writer import format_value
 
 _SECTION = 'hooks'
@@ -91,10 +93,17 @@ def _check_no_hook_files(config: dict[str, Any], workspace_dir: str) -> None:
     A file that never ran as a hook, such as an editor's backup, is only warned about."""
     commands, never_ran = _old_hook_files(config, workspace_dir)
     if never_ran or commands:
-        log.heading('Checking for old hook files')
+        run_job('Checking for old hook files', lambda: _check(
+            config, commands, never_ran))
+
+
+def _check(config: dict[str, Any], commands: dict[str, list[list[str]]], never_ran: list[str]) -> Result[None]:
+    ignored = [Items('Ignored, as they never ran as hooks', never_ran)
+               ] if never_ran else []
     if not commands:
-        _warn_never_ran(never_ran)
-        return
+        if len(never_ran) == 1:
+            return warn(f'Ignoring {never_ran[0]}, which never ran as a hook')
+        return warn(f'Ignoring {plural(len(never_ran), "file")}, which never ran as hooks', report=ignored)
     section = config.get(_SECTION)
     # A table that holds only [hooks.extension-associations] has no [hooks] header to add the keys under.
     if isinstance(section, dict) and any(hook in section for hook in _HOOKS):
@@ -112,16 +121,8 @@ def _check_no_hook_files(config: dict[str, Any], workspace_dir: str) -> None:
         log.info(']')
     log.info('Hooks no longer get GIT_P4SON_BACKEND or GIT_P4SON_REPO_ROOT_DIR: pass $(backend), and the working '
              'directory is the root.')
-    # After the [hooks] lines, so the step ends with its status lines.
-    _warn_never_ran(never_ran)
-    raise CommandError(f'Hooks are configured in [{_SECTION}] in {CONFIG_DIR}/config.toml now, as lists of '
-                       'commands. See the lines above.')
-
-
-def _warn_never_ran(paths: list[str]) -> None:
-    """Warn about each hook file that never ran."""
-    for relative in paths:
-        log.warning(f'Ignoring {relative}, which never ran as a hook')
+    raise attach(CommandError(f'Hooks are configured in [{_SECTION}] in {CONFIG_DIR}/config.toml now, as lists of '
+                              'commands. See the lines above.'), *ignored)
 
 
 def check_no_old_hooks(workspace_dir: str) -> None:

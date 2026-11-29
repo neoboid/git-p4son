@@ -1,9 +1,10 @@
-"""The sinks that render the event stream: the terminal, as flat text or an indented tree."""
+"""The sinks that render the event stream: the terminal as flat text or an indented tree, and JSON lines."""
 
+import json
 import shutil
 import sys
 import threading
-from typing import Any, TextIO
+from typing import Any, Protocol, TextIO
 
 from .events import Event
 from .prompt import prompt_choice, prompt_menu, prompt_numbered
@@ -371,3 +372,44 @@ def _item_lines(item: dict[str, Any], stream: TextIO) -> list[str]:
               for column in range(max((len(row) for row in rows), default=0))]
     return [f'{label}:', *('  ' + '  '.join(cell.ljust(widths[column]) for column, cell in enumerate(row)).rstrip()
                            for row in rows)]
+
+
+def _record(event: Event) -> dict[str, Any]:
+    return {'kind': event.kind, 'job': event.job, 'parent': event.parent, 'depth': event.depth,
+            't': event.time, **event.data}
+
+
+class Frontend(Protocol):
+    """What the log needs of the terminal's renderer, beside handling events."""
+    verbose: bool
+    _spinner_thread: threading.Thread | None
+
+    def handle(self, event: Event) -> None: ...
+    def answer(self, question: Question, depth: int) -> str | None: ...
+    def start_spinner(self) -> None: ...
+    def close_command_line(self) -> None: ...
+
+
+class JsonLinesRenderer:
+    """Writes one JSON object per event to stdout, for agents, leaving out what the terminal does and command output."""
+
+    def __init__(self) -> None:
+        self.verbose = False
+        self._spinner_thread: threading.Thread | None = None
+
+    def handle(self, event: Event) -> None:
+        if event.quiet or event.kind == 'violation' or event.kind == 'stdin' and not self.verbose:
+            return
+        record = {key: value for key, value in _record(event).items()
+                  if event.kind != 'command_end' or key not in ('stdout', 'stderr')}
+        print(json.dumps(record, default=str), flush=True)
+
+    def answer(self, question: Question, depth: int) -> str | None:
+        """None: an agent answers up front."""
+        return None
+
+    def start_spinner(self) -> None:
+        pass
+
+    def close_command_line(self) -> None:
+        pass

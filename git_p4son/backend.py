@@ -8,7 +8,7 @@ from typing import ContextManager, Protocol
 from . import CONFIG_DIR, jj
 from .common import CommandError
 from .changelist_store import aliases_by_change
-from .config import ConfigError, get_setting
+from .config import get_choice
 from .git_backend import GitBackend
 from .jj_backend import JjBackend
 from .lock import command_lock
@@ -134,11 +134,8 @@ def selected_backend(workspace_dir: str, choice: str | None) -> str:
     """The backend to use: choice, else core.backend, where auto means jj in a jj workspace.
 
     Raises CommandError for jj outside a jj workspace, and ConfigError for an unknown setting."""
-    setting = choice or get_setting(
-        workspace_dir, 'core', 'backend', str, 'auto')
-    if setting not in ('auto', *BACKENDS):
-        raise ConfigError(
-            f'core.backend in config.toml must be one of {", ".join(("auto", *BACKENDS))}, not "{setting}"')
+    setting = choice or get_choice(
+        workspace_dir, 'core', 'backend', ('auto', *BACKENDS), 'auto')
     in_jj = jj.is_workspace(workspace_dir)
     if setting == 'auto':
         return 'jj' if in_jj else 'git'

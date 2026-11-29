@@ -126,11 +126,14 @@ class TestReported(unittest.TestCase):
     def test_the_failing_step_ends_with_it_and_the_report_follows_with_the_job_stack(self):
         from git_p4son.cli import main
         start_patch(self, 'git_p4son.cli.get_workspace_dir', return_value=None)
-        with captured_output() as out, mock.patch('sys.argv', ['git-p4son', 'update', '1']):
-            self.assertEqual(main(), 1)
-            self.assertRegex(out.getvalue(), r'# Finding workspace directory\n *\[failed\] No \.git directory '
-                             r'found.*\n\n# git p4son update failed\nJob stack:\n  Finding workspace directory\n'
-                             r'    \[err\] No \.git directory found[^\n]*\n$')
+        self.addCleanup(log.set_output, 'text')
+        for mode in ('text', 'tree'):
+            with self.subTest(mode=mode), captured_output() as out, \
+                    mock.patch('sys.argv', ['git-p4son', '--output', mode, 'update', '1']):
+                self.assertEqual(main(), 1)
+                self.assertRegex(out.getvalue(), r'# Finding workspace directory\n *\[failed\] No \.git directory '
+                                 r'found.*\n\n# git p4son update failed\nJob stack:\n  Finding workspace directory\n'
+                                 r'    \[err\] No \.git directory found[^\n]*\n$')
 
     def test_a_run_ends_with_what_its_command_did_and_every_warning(self):
         @job('Checking')

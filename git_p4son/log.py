@@ -1,21 +1,25 @@
 """Structured output: all user-facing output goes through the `log` singleton, but for a command's result.
 
-Each call becomes an event in the tree of jobs (events.py), which the sinks render (render.py): the terminal. A result, such as `alias show`'s changelist or `list-changes`' list, is
+Each call becomes an event in the tree of jobs (events.py), which the sinks render (render.py): the terminal, as text,
+a tree or JSON lines. A result, such as `alias show`'s changelist or `list-changes`' list, is
 printed directly, so `log.quiet` leaves it."""
 
 import contextlib
 import threading
 from collections.abc import Iterator
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 from .events import Tree
 from .questions import Question
-from .render import Color, TerminalRenderer, truncate_to_terminal_width
+from .render import Color, JsonLinesRenderer, TerminalRenderer, truncate_to_terminal_width
 
 __all__ = ['Color', 'Log', 'log', 'plural']
 
 _truncate_to_terminal_width = truncate_to_terminal_width
+
+OutputMode = Literal['text', 'tree', 'json']
+OUTPUT_MODES: tuple[OutputMode, ...] = ('text', 'tree', 'json')
 
 # Lines of a command's captured output an event keeps.
 _KEPT_OUTPUT_LINES = 500
@@ -41,20 +45,29 @@ class Log:
     def __init__(self) -> None:
         # Silences stdout, which shell completion reserves for candidates.
         self.quiet_mode: bool = False
-        self.terminal = TerminalRenderer()
+        self.terminal: TerminalRenderer | JsonLinesRenderer = TerminalRenderer()
         self.tree = Tree([self.terminal])
 
     @property
     def verbose_mode(self) -> bool:
-        return self.terminal.verbose
+        return isinstance(self.terminal, TerminalRenderer) and self.terminal.verbose
 
     @verbose_mode.setter
     def verbose_mode(self, verbose: bool) -> None:
-        self.terminal.verbose = verbose
+        if isinstance(self.terminal, TerminalRenderer):
+            self.terminal.verbose = verbose
 
     @property
     def _spinner_thread(self) -> threading.Thread | None:
-        return self.terminal._spinner_thread
+        return self.terminal._spinner_thread if isinstance(self.terminal, TerminalRenderer) else None
+
+    def set_output(self, mode: OutputMode) -> None:
+        """Render the terminal's events as flat text, an indented tree or JSON lines."""
+        verbose = self.verbose_mode
+        self.terminal = JsonLinesRenderer(
+        ) if mode == 'json' else TerminalRenderer(tree=mode == 'tree')
+        self.verbose_mode = verbose
+        self.tree.sinks = [self.terminal]
 
     def answer(self, question: Question) -> str | None:
         """The terminal's answer to question, at the current job's depth; None if it cannot ask, or input ended."""

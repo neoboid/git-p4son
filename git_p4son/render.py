@@ -1,5 +1,6 @@
-"""The sinks that render the event stream: the terminal, as flat text or an indented tree."""
+"""The sinks that render the event stream: the terminal as flat text or an indented tree, and JSON lines."""
 
+import json
 import shutil
 import sys
 import threading
@@ -373,3 +374,32 @@ def _item_lines(item: dict[str, Any], stream: TextIO) -> list[str]:
               for column in range(max((len(row) for row in rows), default=0))]
     return [f'{label}:', *('  ' + '  '.join(cell.ljust(widths[column]) for column, cell in enumerate(row)).rstrip()
                            for row in rows)]
+
+
+def _record(event: Event) -> dict[str, Any]:
+    return {'kind': event.kind, 'job': event.job, 'parent': event.parent, 'depth': event.depth,
+            't': event.time, **event.data}
+
+
+class JsonLinesRenderer:
+    """Writes one JSON object per event to stdout, for agents; quiet events are left out, as on the terminal."""
+
+    def handle(self, event: Event) -> None:
+        if event.quiet or event.kind == 'violation':
+            return
+        record = _record(event)
+        if event.kind == 'command_end':
+            # What a command printed is the log file's; an agent gets the return code.
+            record.pop('stdout', None)
+            record.pop('stderr', None)
+        print(json.dumps(record, default=str), flush=True)
+
+    def answer(self, question: Question, depth: int) -> str | None:
+        """None: stdout is the event stream, so an agent answers up front, by the question event's key."""
+        return None
+
+    def start_spinner(self) -> None:
+        pass
+
+    def close_command_line(self) -> None:
+        pass

@@ -199,6 +199,9 @@ Alternatively, call the executable directly: `git-p4son --help`.
 
 **Global options:**
 - `-v, --verbose`: Also show the input git-p4son sends to a command, such as the file list it gives p4
+- `--output {text,tree,json}`: Show the steps as flat text, as a tree indented by depth, or as JSON lines for scripts
+  and agents. It overrides `[core] output` in `.git-p4son/config.toml`, which defaults to `text`. See
+  [Output](#output)
 - `--version`: Show program version
 
 **One command at a time:** git-p4son runs one command at a time in a workspace. A second one, started while another
@@ -253,7 +256,9 @@ Running `init` again asks neither once they are done.
 To answer a question up front, as a script or an agent does, pass `--answer KEY=VALUE`, once per question. The keys
 are `depot-root`, `writable-mode`, `split-self`, `claude-skill`, `jj-colocate`, `jj-alias` and `sync-branch`. A
 value is one of the options, its first letter, or its number for the sync branch; an empty value takes the default.
-`init` shows each given answer with `(given)` and refuses a value that isn't an option:
+`init` shows each given answer with `(given)` and refuses a value that isn't an option. With `--output json`, a
+question not answered up front goes unanswered: a yes/no question keeps the current setting or skips the offer, the
+sync branch is left unset with a warning, and the depot root stops `init`, naming the `--answer` to pass:
 
 ```sh
 git p4son init --answer depot-root=e --answer writable-mode=y --answer split-self=n
@@ -1213,6 +1218,14 @@ Job stack:
     [err] Workspace has p4-opened files tracked by git. Revert them first: ...
 ```
 
+`--output tree` indents each step under the one it runs in, in place of the second headings. `--output json` writes one
+JSON object per line for each event, a step's start (`job_start`) and end (`job_end`, with its status, message and
+data), a command and its exit code, a status line, a list (`item`) and so on, each with its step's `job` id, its
+`parent` and its `depth`. A failure is the `failure` of the last `job_end`, the command's own, with its job stack, error
+and advice. What a command printed stays out of it, unless the terminal shows it too, as a hook's output. JSON output
+asks no questions: a question is an event, with its `key`, `options` and `default`, and is answered up front, as
+`init`'s are with [`--answer`](#init-command).
+
 ## Configuration
 
 git-p4son keeps its per-repository settings in `.git-p4son/config.toml`. `init`, `writable` and `sync-split-users`
@@ -1224,6 +1237,8 @@ write most of them; the rest you edit by hand.
   git-tracked files writable
 - `[core] backend` (`"auto"`, `"git"` or `"jj"`, default `"auto"`): the tool git-p4son follows for the change, the
   base and the branch. `auto` means jj in a [jj workspace](#jujutsu-jj) and git otherwise
+- `[core] output` (`"text"`, `"tree"` or `"json"`, default `"text"`): how commands show their steps when `--output`
+  is left out. See [Output](#output)
 - `[sync] branch` (string, set by `init`): the sync branch, which `sync` commits onto from whatever branch you are
   on. Without it, `sync` uses `main`. See [Sync Command](#sync-command)
 - `[sync] split-users` (list of strings, default empty): the users whose changelists `sync` gives a commit each;

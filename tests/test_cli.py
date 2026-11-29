@@ -13,9 +13,10 @@ from git_p4son.cli import (
     run_command,
 )
 from git_p4son.common import CommandError, RunError
+from git_p4son.config import ConfigError
 from git_p4son.git_backend import GitBackend
 from git_p4son.log import log
-from tests.helpers import captured_output, start_patch
+from tests.helpers import WorkspaceTestCase, captured_output, start_patch
 
 
 class TestCreateParser(unittest.TestCase):
@@ -664,6 +665,34 @@ class TestCompletionCommand(unittest.TestCase):
                 path = self.path(*argv)
                 self.assertEqual(os.path.basename(path), name)
                 self.assertTrue(os.path.isfile(path))
+
+
+class TestOutputMode(WorkspaceTestCase):
+    def mode(self, *argv):
+        from git_p4son.cli import _output_mode, create_parser
+        with mock.patch('git_p4son.cli.get_workspace_dir', return_value=self.ws):
+            return _output_mode(create_parser().parse_args(argv))
+
+    def test_text_by_default(self):
+        self.assertEqual(self.mode('sync'), 'text')
+
+    def test_core_output_sets_the_default(self):
+        self.write_config('[core]\noutput = "tree"\n')
+        self.assertEqual(self.mode('sync'), 'tree')
+
+    def test_the_option_overrides_the_setting(self):
+        self.write_config('[core]\noutput = "tree"\n')
+        self.assertEqual(self.mode('--output', 'json', 'sync'), 'json')
+
+    def test_an_unknown_setting_is_refused(self):
+        self.write_config('[core]\noutput = "html"\n')
+        with self.assertRaisesRegex(ConfigError, 'core.output in config.toml must be one of text, tree, json, '
+                                    'not "html"'):
+            self.mode('sync')
+
+    def test_a_command_outside_a_workspace_reads_no_setting(self):
+        self.write_config('[core]\noutput = "html"\n')
+        self.assertEqual(self.mode('skill', 'show'), 'text')
 
 
 if __name__ == '__main__':

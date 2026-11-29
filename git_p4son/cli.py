@@ -26,7 +26,8 @@ from .init import init_command
 from .common import CommandError
 from .git import branch_name, get_workspace_dir
 from .jobs import Result, Workspace, failure_report, in_workspace, reported, job, ok, run_job, warn, workspace
-from .log import log
+from .config import ConfigError, get_setting
+from .log import OUTPUT_MODES, OutputMode, log
 from .complete import run_complete
 from .skill import skill_install_command, skill_show_command
 from .sync_progress import check_no_interrupted_sync
@@ -167,6 +168,11 @@ Examples:
         '-v', '--verbose',
         action='store_true',
         help='Also show the input sent to a command, such as the file list given to p4'
+    )
+    parser.add_argument(
+        '--output', choices=OUTPUT_MODES,
+        help='Show the steps as flat text, as a tree indented by depth, or as JSON lines for agents; overrides '
+        'core.output, which defaults to text'
     )
     parser.add_argument(
         '--backend', choices=BACKENDS, dest='backend_choice',
@@ -855,6 +861,23 @@ def _run_handler(args: argparse.Namespace) -> int:
     return cast(int, args.func(args))
 
 
+def _output_mode(args: argparse.Namespace) -> OutputMode:
+    """--output, else core.output in the workspace a command that needs one runs in, else text.
+
+    Raises ConfigError for an unknown setting."""
+    if args.output is not None:
+        return cast(OutputMode, args.output)
+    workspace_dir = get_workspace_dir() if getattr(
+        args, 'needs_workspace', True) else None
+    if not workspace_dir:
+        return 'text'
+    setting = get_setting(workspace_dir, 'core', 'output', str, 'text')
+    if setting not in OUTPUT_MODES:
+        raise ConfigError(
+            f'core.output in config.toml must be one of {", ".join(OUTPUT_MODES)}, not "{setting}"')
+    return setting
+
+
 def _report(error: BaseException) -> None:
     """Report a failure the root job hasn't, as one raised before it started."""
     if not reported(error):
@@ -878,6 +901,7 @@ def main() -> int:
         return 1
 
     try:
+        log.set_output(_output_mode(args))
         log.verbose_mode = args.verbose
 
         return run_command(args)

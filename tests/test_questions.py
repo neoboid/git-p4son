@@ -1,5 +1,6 @@
 """Tests for questions a job asks: git_p4son.questions and jobs.ask."""
 
+import json
 import unittest
 from unittest import mock
 
@@ -84,6 +85,19 @@ class TestAsk(unittest.TestCase):
         with mock.patch('builtins.input', side_effect=EOFError), captured_output():
             self.assertIsNone(asking(_DEPOT))
         self.assertEqual(self.recorded('answer')[0]['source'], 'none')
+
+    def test_json_output_asks_nothing_and_streams_the_question_for_an_agent(self):
+        self.addCleanup(log.set_output, 'text')
+        log.set_output('json')
+        log.tree.sinks.append(self)
+        with mock.patch('builtins.input') as mock_input, captured_output() as out:
+            self.assertIsNone(asking(_DEPOT))
+        mock_input.assert_not_called()
+        records = [json.loads(line) for line in out.getvalue().splitlines()]
+        question = next(
+            record for record in records if record['kind'] == 'question')
+        self.assertEqual((question['key'], question['options'], question['default']),
+                         ('depot-root', ['entire workspace', 'current directory', 'quit'], 'entire workspace'))
 
 
 if __name__ == '__main__':

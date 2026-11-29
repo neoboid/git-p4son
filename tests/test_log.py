@@ -10,8 +10,11 @@ import time
 import unittest
 from unittest import mock
 
+from typing import cast
+
 from git_p4son.jobs import ok, run_job
 from git_p4son.log import Log, _truncate_to_terminal_width, log, plural
+from git_p4son.render import TerminalRenderer
 from tests.helpers import stray_lines
 
 
@@ -181,8 +184,10 @@ class TestCommandTruncation(unittest.TestCase):
 
         log.command(command, truncate_for_spinner=True)
 
-        self.assertIn(' ... ', log.terminal._spinner_line)
-        self.assertEqual(log.terminal._spinner_final_line, f'> {command}')
+        self.assertIn(' ... ', cast(
+            TerminalRenderer, log.terminal)._spinner_line)
+        self.assertEqual(
+            cast(TerminalRenderer, log.terminal)._spinner_final_line, f'> {command}')
 
 
 class TestStrayLines(unittest.TestCase):

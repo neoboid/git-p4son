@@ -324,6 +324,14 @@ only the aliases whose CL is no longer pending, submitted or deleted, so it is s
 Run it with `--porcelain`, which prints `<action> <alias> <CL>` per alias (`kept`, `deleted` or `failed`, and with
 `--dry-run` `would-keep` or `would-delete`), and with `--dry-run` first to see what would go.
 
+## Reading the output
+
+Each step prints a `# Title` heading, the git and p4 commands it runs, and a status line, `[ok]`, `[warn]` or
+`[failed]`. The run ends with a report: on success, `# git p4son <command> done`, with the result and every `[warn]`
+with its step; report the warnings to the user. On failure the report goes to stderr: `Job stack:` lists the steps it
+failed in, then comes the error, and `Next:` says what to do, such as the command that resumes. Follow `Next:` rather
+than guessing a fix, and ask the user before anything that touches Perforce.
+
 ## When something refuses
 
 - **The workspace is not clean.** Commit or stash first; untracked files count. Park something unrelated, like a

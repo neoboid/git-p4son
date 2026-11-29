@@ -122,5 +122,86 @@ class TestFailures(unittest.TestCase):
                          'stack': [], 'items': [], 'error': ['no'], 'advice': []})
 
 
+class TestReported(unittest.TestCase):
+    def test_the_failing_step_ends_with_it_and_the_report_follows_with_the_job_stack(self):
+        from git_p4son.cli import main
+        start_patch(self, 'git_p4son.cli.get_workspace_dir', return_value=None)
+        with captured_output() as out, mock.patch('sys.argv', ['git-p4son', 'update', '1']):
+            self.assertEqual(main(), 1)
+            self.assertRegex(out.getvalue(), r'# Finding workspace directory\n *\[failed\] No \.git directory '
+                             r'found.*\n\n# git p4son update failed\nJob stack:\n  Finding workspace directory\n'
+                             r'    \[err\] No \.git directory found[^\n]*\n$')
+
+    def test_a_run_ends_with_what_its_command_did_and_every_warning(self):
+        @job('Checking')
+        def check():
+            return warn('Careful')
+
+        @job('Demo')
+        def command():
+            check()
+            return ok('Did it')
+        with captured_output() as out:
+            run_job('git p4son demo', lambda: (
+                command(), ok(''))[1], root=True)
+        self.assertEqual(out.getvalue().lstrip('\n'), '# Demo\n\n# Checking\n[warn] Careful\n'
+                         '\n# git p4son demo done\n[ok] Did it\n[warn] Checking: Careful\n')
+
+    def test_the_reports_give_the_items_under_their_jobs_titles(self):
+        @job('Splitting')
+        def split():
+            show(Fact('Asked', 'p4 changes'))
+            return ok('Split in 2', report=[Items('Changelists', ['12001 Fix', '12010 Add'])])
+
+        @job('Syncing CL 12010')
+        def sync():
+            raise attach(CommandError('p4 sync stopped'), Files(
+                'Not on client', [('big.psd', 'add')]))
+
+        @job('Sync')
+        def command(fails):
+            split()
+            if fails:
+                sync()
+            return ok('Synced')
+        with captured_output() as out:
+            run_job('git p4son sync', lambda: (
+                command(False), ok(''))[1], root=True)
+        self.assertTrue(out.getvalue().endswith(
+            '# Splitting\nAsked: p4 changes\nChangelists:\n  12001 Fix\n  12010 Add\n[ok] Split in 2\n'
+            '\n# git p4son sync done\nSplitting\n  Changelists:\n    12001 Fix\n    12010 Add\n[ok] Synced\n'),
+            out.getvalue())
+        with captured_output() as out, self.assertRaises(CommandError):
+            run_job('git p4son sync', lambda: (
+                command(True), ok(''))[1], root=True)
+        self.assertTrue(out.getvalue().endswith(
+            '# Syncing CL 12010\nNot on client:\n  + big.psd\n[failed] p4 sync stopped\n'
+            '\n# git p4son sync failed\nDone before it failed:\n  Splitting\n    Changelists:\n      12001 Fix\n'
+            '      12010 Add\nJob stack:\n  Sync\n  Syncing CL 12010\n    Not on client:\n      + big.psd\n'
+            '    [err] p4 sync stopped\n'), out.getvalue())
+
+    def test_a_shown_item_comes_at_once_and_in_the_report_if_asked(self):
+        @job('Syncing CL 12001')
+        def sync(fails):
+            show(Fact('Revision', '@12001'))
+            log.info('p4 sync running')
+            report(Items('Synced', ['a.txt']))
+            if fails:
+                raise CommandError('p4 sync stopped')
+            return ok('Synced 1 file')
+        with captured_output() as out:
+            run_job('git p4son sync', lambda: (
+                sync(False), ok(''))[1], root=True)
+        self.assertTrue(out.getvalue().endswith(
+            '# Syncing CL 12001\nRevision: @12001\np4 sync running\nSynced:\n  a.txt\n[ok] Synced 1 file\n'
+            '\n# git p4son sync done\nSyncing CL 12001\n  Synced:\n    a.txt\n'), out.getvalue())
+        with captured_output() as out, self.assertRaises(CommandError):
+            run_job('git p4son sync', lambda: (
+                sync(True), ok(''))[1], root=True)
+        self.assertTrue(out.getvalue().endswith(
+            '\n# git p4son sync failed\nJob stack:\n  Syncing CL 12001\n    Synced:\n      a.txt\n'
+            '    [err] p4 sync stopped\n'), out.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

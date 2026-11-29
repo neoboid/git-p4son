@@ -27,6 +27,7 @@ from git_p4son.changelist_store import find_record, Record
 from git_p4son.common import CommandError, RunError, RunResult
 from git_p4son.config import config_path, ensure_config_dir, load_config
 from git_p4son.toml_writer import format_toml
+from git_p4son.jobs import Workspace, failure_report, in_workspace
 from git_p4son.log import log
 from git_p4son.git import EOL_FOR_AUTOCRLF, format_sync_subject, get_autocrlf
 from git_p4son.perforce import P4SyncPreviewFile
@@ -143,6 +144,18 @@ def start_patch(test: unittest.TestCase, target: str, **kwargs: Any) -> Any:
     mocked = patcher.start()
     test.addCleanup(patcher.stop)
     return mocked
+
+
+def report(error: BaseException) -> str:
+    """The failure's message and the notes the jobs it passed through added, as the run reports them, without the job
+    stack, which job_stack gives."""
+    return '\n'.join([str(error), *getattr(error, '__notes__', [])])
+
+
+def job_stack(error: BaseException) -> list[str]:
+    """The job stack the run reports for the failure: the titles of the jobs, outermost first, down to where it was
+    raised."""
+    return [entry['title'] for entry in failure_report(error)['stack']]
 
 
 _TestClass = TypeVar('_TestClass', bound=type[unittest.TestCase])
@@ -342,7 +355,8 @@ class WorkspaceTestCase(unittest.TestCase):
         """Yield cli_args(argv, **overrides) for this workspace, with the backend open as run_command opens it."""
         from git_p4son.cli import create_parser
         snapshot = getattr(create_parser().parse_args(argv), 'snapshot', True)
-        with open_backend(self.ws, self.backend_name, snapshot=snapshot) as backend:
+        with open_backend(self.ws, self.backend_name, snapshot=snapshot) as backend, \
+                in_workspace(Workspace(self.ws, backend)):
             yield cli_args(argv, workspace_dir=self.ws, backend=backend, **overrides)
 
     def run_command(self, command: Callable[[argparse.Namespace], int], argv: list[str],
@@ -375,18 +389,20 @@ class WorkspaceTestCase(unittest.TestCase):
         from git_p4son.cli import create_parser, run_command
         with captured_output() as out, \
                 mock.patch('git_p4son.cli.get_workspace_dir', return_value=self.ws), \
-                self.assertRaisesRegex(CommandError, message):
+                self.assertRaises(CommandError) as raised:
             run_command(create_parser().parse_args(argv))
+        self.assertRegex(report(raised.exception), message)
         return self.checked_steps(out.getvalue())
 
     def command_fails(self, command: Callable[[argparse.Namespace], int], argv: list[str],
                       message: str) -> str:
         """Run command with command_args(argv), expecting a CommandError matching message; returns what it printed."""
         from git_p4son.cli import check_clean_workspace
-        with captured_output() as out, self.assertRaisesRegex(CommandError, message), \
+        with captured_output() as out, self.assertRaises(CommandError) as raised, \
                 self.command_args(argv) as args:
             check_clean_workspace(args)
             command(args)
+        self.assertRegex(report(raised.exception), message)
         return self.checked_steps(out.getvalue())
 
     def checked_steps(self, output: str) -> str:

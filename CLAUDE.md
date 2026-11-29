@@ -29,6 +29,9 @@ Run tests with:
 python -m pytest tests/ -n auto --maxprocesses 8
 ```
 
+The tests run the jobs in strict mode (`tests/__init__.py`), which raises on a job that breaks a rule of the job
+tree, where a real run only records it (see Code Style).
+
 The tests are isolated in temporary directories, so they run in parallel with `pytest-xdist`; without it, drop the `-n`
 options. The jj tests are skipped when `jj` is not on `PATH`, and the completion tests when their shell is not, unless
 the run requires it with `--require TOOL` (`jj`, `bash`, `zsh` or `pwsh`, repeated for each, in `tests/conftest.py`), as
@@ -69,16 +72,18 @@ checks, which mypy narrows on; it does not narrow on `os.name`.
 ## Architecture
 
 **`cli.py`** builds the argparse parser (`create_parser`), where each command registers its handler with
-`set_defaults(func=...)` (and `needs_workspace=False` for commands that run outside a repo). `run_command` does the
-shared setup before calling `args.func`: finding the workspace, checking no interrupted sync waits to be finished
-(`check_no_interrupted_sync`) and the change contains the sync branch's tip when the parser's `needs_clean` says so (the
-backend's `check_on_sync_tip`), resolving the `branch` keyword to an alias, reading `-F` message files, taking `new`'s
-and `review`'s base from the backend's `implicit_base` when `-b` is left out (their parsers set `implicit_base`) and
-checking it contains the sync branch's tip and is below the change (`check_base`, which `update` calls itself for the
-base its alias records), deriving a message from HEAD, checking the workspace is clean once when the parser's
-`needs_clean` says so (`check_clean_workspace`), and ending a dry run with "Dry run, nothing changed".
-`main` is the only place that prints a `CommandError`/`RunError` and turns it into an exit code. `cli.py` also holds
-`completion_command` and sends `complete` to `complete.py` before argparse runs.
+`set_defaults(func=...)` (and `needs_workspace=False` for commands that run outside a repo). `run_command` runs the
+command as the root job, `git p4son <command>`, whose result is the exit code. In it, much of it as jobs of their own,
+it does the shared setup before calling `args.func`: finding the workspace, running the rest in the workspace context
+(`jobs.in_workspace`), checking no interrupted sync waits to be finished (`check_no_interrupted_sync`) and the change
+contains the sync branch's tip when the parser's `needs_clean` says so (the backend's `check_on_sync_tip`), resolving
+the `branch` keyword to an alias, reading `-F` message files, taking `new`'s and `review`'s base from the backend's
+`implicit_base` when `-b` is left out (their parsers set `implicit_base`) and checking it contains the sync branch's tip
+and is below the change (`check_base`, which `update` calls itself for the base its alias records), deriving a message
+from HEAD, checking the workspace is clean once when the parser's `needs_clean` says so (`check_clean_workspace`), and
+ending a dry run with "Dry run, nothing changed". The root job reports a failure, and `main` turns it into an exit code,
+reporting only one raised before the root job started. `cli.py` also holds `completion_command` and sends `complete` to
+`complete.py` before argparse runs.
 
 The module-by-module map is in `ARCHITECTURE.md`. Read the part you are changing first, and update it with the
 code.
@@ -110,14 +115,25 @@ these together, with a CHANGELOG note:
 - Write a `#` comment only for what the code cannot show: a data format, a platform quirk, or a non-obvious reason.
   Keep it to one line, two at most. Never restate the code or the `log.heading`/`log.error` next to it.
 - Design rationale, history and the reasoning behind a fix belong in the commit message, not in comments.
-- A step logs its heading before its first command and its `log.success` after its last, so no command line lands
-  after a step's `[ok]`. Detail lines, such as a file list, come before the status line that sums them up, and only
-  status lines follow a step's last one: advice to act on is a `log.warning`. The command test helpers fail on a
-  line that breaks this.
-- A fatal failure raises `CommandError` (from `common.py`), with any detail lines (file lists, names) logged with
-  `log.info` just before. Only `cli.main` prints errors and turns them into exit codes, so functions do not log an
-  error and return `None`/`False`/`1` for their callers to pass on. `log.error` elsewhere is only for failures the
-  command reports and carries on past, such as a failing hook.
+- Every new step is a job (`jobs.py`): `@job('Title {arg}')` on a function, a `Job` class, often a dataclass of typed
+  options with `from_args`, or `run_job(title, body)`. It returns `ok(message, value)` or `warn(...)`, whose message
+  is its status line. A job either runs commands (a leaf) or starts jobs (a composite), never both: split a step that
+  would. Jobs read the workspace from `workspace()`, not from `argparse`.
+- Code not yet written as jobs logs legacy steps: `log.heading` before a step's first command and `log.success` after
+  its last. A legacy step counts as a job its caller starts, so a job that runs commands can't call one: steps become
+  jobs bottom up.
+- What a step found, such as a file list, is a report item (`Fact`, `Items`, `Files`, `Table` in `report.py`), given
+  in its result's `report`, which the run's report repeats, or shown while it runs with `show()`, or `report()` to
+  repeat it too. Don't print it with `log.info`. Advice to act on is a `warn` result, or a note on the error.
+- A fatal failure raises `CommandError` (from `common.py`), with its detail items attached: `raise attach(
+  CommandError(...), Files(...))`. The job it is raised in reports it, once; a job it passes through adds to it with
+  `error.add_note(...)`, such as how to resume, and never raises a new error for it. So functions do not log an error
+  and return `None`/`False`/`1` for their callers to pass on. `log.error` is only for failures the command reports and
+  carries on past, such as a failing hook.
+- A new question is a `Question` (`questions.py`) with a key, asked with `ask()`, never with `input()`, so it can be
+  answered up front.
+- Only status lines follow a step's last command, and a command's result, such as `alias show`'s, is printed directly
+  so `--porcelain` keeps it. The command test helpers fail on a line after a step's status (`stray_lines`).
 
 ## Git Conventions
 

@@ -14,11 +14,13 @@ from git_p4son.perforce import P4SyncAbortError
 from git_p4son.backend import completion_backend, open_backend
 from git_p4son.git_backend import GitBackend
 from git_p4son.jj_backend import JjBackend
+from git_p4son.jobs import failure_report
 from git_p4son.jj_lock import working_copy_lock
 from git_p4son.lock import _LOCK_ENV
 from git_p4son.changelist_store import alias_changes, load_changelist_alias
 from git_p4son.sync import sync_command
 from tests.helpers import (
+    report,
     captured_output, CRLF_WHITELIST_GITIGNORE, isolate_jj, jj_tracked, JjTestCase, make_run_result, P4RepoTestCase,
     recorded, requires_jj, run_jj, start_patch, WorkspaceTestCase,
 )
@@ -448,11 +450,11 @@ class TestWorkspace(JjRepoTestCase):
     def git_not_imported(self):
         """The names check_git_imported lists and its error, from a workspace opened without a snapshot; None if it
         passes."""
-        with self.operation(snapshot=False) as workspace, captured_output() as out:
+        with self.operation(snapshot=False) as workspace:
             try:
                 workspace.check_git_imported()
             except CommandError as error:
-                return [line.strip() for line in out.getvalue().splitlines() if line.startswith('  ')], str(error)
+                return [name for item in failure_report(error)['items'] for name in item['entries']], str(error)
         return None
 
     def test_check_git_imported_passes_what_jj_has_imported(self):
@@ -1125,8 +1127,10 @@ class TestJjPerCommit(JjP4RepoTestCase):
     def test_the_run_ends_returning_to_the_working_change(self):
         change = self.describe('@', 'change_id')[:8]
         out = self.p4son('review', 'feat', '-m', 'Feature', '-b', 'main')
-        self.assertRegex(out, r'\[ok\] 2 commits since \w+\n\n# Step 1 of 2: ')
-        self.assertRegex(out, rf'\n# Returning to jj change {change}\n(>  .*\n)*'
+        self.assertRegex(
+            out, rf'\[ok\] 2 commits since \w+\n\n# Finding where to return\n(>  .*\n)*\[ok\] jj change {change}\n'
+            r'\n# Step 1 of 2: ')
+        self.assertRegex(out, rf'\n# Returning to jj change {change}\n(>  .*\n)*\[ok\] Files of jj change {change} back\n'
                          r'\[ok\] Ran 2 steps, jj p4son new feat --review, then jj p4son update feat --shelve\n'
                          r'\n# Reconciling jj workspace\n')
 
@@ -1148,9 +1152,11 @@ class TestJjPerCommit(JjP4RepoTestCase):
         out = self.p4son_fails('review', 'feat', '-m', 'Feature', '-b', 'main',
                                message='Step 2 of 2 failed at .*: p4 said no')
         self.assertIn('git read-tree failed', out)
-        self.assertRegex(out, rf'git update-ref --no-deref HEAD {head}\n'
-                         rf'git( -c core\.autocrlf=\w+)? read-tree -u --reset {working}\n'
-                         rf'git read-tree {head}\n')
+        self.assertRegex(out, r'\nNext:\n(  .*\n)*  Could not put the working change.s files back: git read-tree failed\. '
+                         r'Run these before any jj command, so jj does not snapshot the files of another commit:\n'
+                         rf'  git update-ref --no-deref HEAD {head}\n'
+                         rf'  git( -c core\.autocrlf=\w+)? read-tree -u --reset {working}\n'
+                         rf'  git read-tree {head}\n')
 
     def test_a_failing_restore_after_the_steps_names_the_fix(self):
         start_patch(self, 'git_p4son.jj.Workspace.restore_working',
@@ -1159,7 +1165,8 @@ class TestJjPerCommit(JjP4RepoTestCase):
         out = self.p4son_fails('review', 'feat', '-m', 'Feature', '-b', 'main',
                                message='git read-tree failed')
         self.assertEqual(len(self.shelves()), 2)
-        self.assertIn(f'git update-ref --no-deref HEAD {head}\n', out)
+        self.assertIn(
+            f'\n  git update-ref --no-deref HEAD {head}\n', out.split('\nNext:\n')[1])
 
     def test_a_file_the_working_change_deletes_stays_deleted(self):
         self.jj('describe', '-m', 'Drop a')
@@ -1316,7 +1323,7 @@ class TestJjSync(JjP4RepoTestCase):
         self.edit('b.txt', 'stale\n')
         self.write_file('new.txt', 'x')
         out = self.assert_sync_refused('jj describe')
-        files = out[out.index('# Checking sync bookmark main'):]
+        files = out[out.index('# Finding sync bookmark'):]
         self.assertIn('~ b.txt', files)
         self.assertIn('+ new.txt', files)
 
@@ -1324,7 +1331,7 @@ class TestJjSync(JjP4RepoTestCase):
         self.move('b.txt', 'moved/b.txt')
         out = self.assert_sync_refused('jj describe')
         self.assertIn('> b.txt -> moved/b.txt',
-                      out[out.index('# Checking sync bookmark main'):])
+                      out[out.index('# Finding sync bookmark'):])
 
     def test_sync_refuses_when_the_bookmark_points_at_an_empty_working_change(self):
         self.assert_sync_refused(
@@ -1456,10 +1463,12 @@ class TestJjSyncFromAnywhere(JjP4RepoTestCase):
     def test_an_interrupted_sync_says_to_run_sync_again_to_finish(self):
         self.p4.submit(101, {'d.txt': 'd1\n', 'e.txt': 'e1\n'})
         self.p4.interrupt_sync('@101', after=1)
-        with captured_output() as out, self.assertRaises(KeyboardInterrupt), self.command_args(['sync']) as args:
+        with captured_output(), self.assertRaises(KeyboardInterrupt) as raised, \
+                self.command_args(['sync']) as args:
             sync_command(args)
-        self.assertIn('Run "jj p4son sync" to finish it', out.getvalue())
-        self.assertNotIn('once it is sorted out', out.getvalue())
+        self.assertIn('Run "jj p4son sync" to finish it',
+                      report(raised.exception))
+        self.assertNotIn('once it is sorted out', report(raised.exception))
 
     def test_a_dry_run_leaves_git_s_head_where_jj_keeps_it(self):
         snapshot = self.interrupt()

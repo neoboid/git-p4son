@@ -75,9 +75,9 @@ class TestRunPerCommit(GitRepoTestCase):
         self.assertTrue(out.endswith(
             '[ok] Ran 2 steps, git p4son update first, then git p4son update rest\n'), out)
 
-    def test_where_to_return_is_found_under_the_first_step(self):
-        self.assertRegex(self.run_steps(), r'\[ok\] 2 commits since main\n\n# Step 1 of 2: .*\n'
-                         r'>  git symbolic-ref -q HEAD\n')
+    def test_where_to_return_is_found_before_the_first_step(self):
+        self.assertRegex(self.run_steps(), r'\[ok\] 2 commits since main\n\n# Finding where to return\n'
+                         r'>  git symbolic-ref -q HEAD\n(>  .*\n)*\[ok\] feature\n\n# Step 1 of 2: ')
 
     def test_a_failing_step_is_not_closed(self):
         self.errors['rest'] = CommandError('no')

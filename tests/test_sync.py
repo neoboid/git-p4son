@@ -29,6 +29,7 @@ from git_p4son.sync_passes import (
 )
 from tests.helpers import (
     on_jj,
+    report,
     captured_output,
     cli_args,
     make_run_result,
@@ -1620,10 +1621,12 @@ class TestSyncBranch(SyncTestCase):
         self.commit_feature()
         self.p4.submit(101, {'d.txt': 'd1\n', 'e.txt': 'e1\n'})
         self.p4.interrupt_sync('@101', after=1)
-        with captured_output() as out, self.assertRaises(KeyboardInterrupt), self.command_args(['sync']) as args:
+        with captured_output(), self.assertRaises(KeyboardInterrupt) as raised, \
+                self.command_args(['sync']) as args:
             sync_command(args)
-        self.assertIn('Run "git p4son sync" to finish it', out.getvalue())
-        self.assertNotIn('once it is sorted out', out.getvalue())
+        self.assertIn('Run "git p4son sync" to finish it',
+                      report(raised.exception))
+        self.assertNotIn('once it is sorted out', report(raised.exception))
 
     def test_a_resume_returns_to_where_the_sync_started(self):
         self.commit_feature()
@@ -1931,14 +1934,14 @@ class TestSyncBranch(SyncTestCase):
         start_patch(self, 'git_p4son.perforce.run_with_stream_output',
                     side_effect=fail_second_sync)
         resumable = 'Aborting sync.*then run "git p4son sync" to finish'
-        with captured_output() as out, self.assertRaisesRegex(CommandError, resumable), \
+        with captured_output(), self.assertRaisesRegex(CommandError, resumable) as raised, \
                 self.command_args(['sync', '101', '102']) as args:
             sync_command(args)
         self.assertEqual(self.branch(), 'main')
         self.assertEqual(self.synced_commits(), [101])
         self.assertIn('Staying on main, with the files as Perforce left them. Run "git p4son sync" to finish it, '
                       'which returns to feature, or "git p4son sync --abort" to give up the interrupted sync.',
-                      out.getvalue())
+                      report(raised.exception))
 
 
 class TestSyncHooks(SyncTestCase):

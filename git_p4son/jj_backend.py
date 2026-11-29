@@ -12,6 +12,8 @@ from .git import (
 )
 from .jj import Workspace, changes_revset, leave_out_case_only_ignored
 from .sync_progress import AboveCommit, StaleSyncProgress, give_up
+from .jobs import Result, attach, ok, report, run_job, show, warn
+from .report import Fact, Files, Items
 from .log import log, plural
 from .sync_branch import choose_sync_branch, sync_branch_name
 from .words import (
@@ -46,8 +48,8 @@ class _Sync:
 
 
 def _refuse_bookmark_at_working(workspace: Workspace, bookmark: str) -> NoReturn:
-    """Raise CommandError, listing the working change's files, as sync would bury the change in the bookmark."""
-    log.heading(f'Checking sync bookmark {bookmark}')
+    """Raise CommandError, with the working change's files in its report, as sync would bury the change in the
+    bookmark."""
     move_back = f'jj bookmark set {bookmark} -r @- --allow-backwards'
     error = f'jj bookmark "{bookmark}" points at the working change, which a sync would bury in its history.'
     working = workspace.working
@@ -55,16 +57,10 @@ def _refuse_bookmark_at_working(workspace: Workspace, bookmark: str) -> NoReturn
         raise CommandError(f'{error} Move it back first: {move_back}')
     changes = get_local_changes(
         working.parents[0], workspace.directory, working.commit)
-    for path in changes.adds:
-        log.file_change(path, 'add')
-    for path in changes.mods:
-        log.file_change(path, 'modify')
-    for path in changes.dels:
-        log.file_change(path, 'delete')
-    for old, new in changes.moves:
-        log.file_change(f'{old} -> {new}', 'move')
-    raise CommandError(f'{error} Keep the files above out of {bookmark} with: {move_back}. '
-                       'Or keep them as a change: jj describe, then jj new.')
+    files = [*((path, 'add') for path in changes.adds), *((path, 'modify') for path in changes.mods),
+             *((path, 'delete') for path in changes.dels), *((f'{old} -> {new}', 'move') for old, new in changes.moves)]
+    raise attach(CommandError(f'{error} Keep the files above out of {bookmark} with: {move_back}. '
+                              'Or keep them as a change: jj describe, then jj new.'), Files('In the working change', files))
 
 
 def _unconflicted(name: str, targets: list[str | None]) -> str:
@@ -73,6 +69,13 @@ def _unconflicted(name: str, targets: list[str | None]) -> str:
         raise CommandError(
             f'jj bookmark "{name}" is conflicted. Resolve it first.')
     return targets[0]
+
+
+@dataclass(frozen=True)
+class _Rebased:
+    """How the rebase after a sync went: started, unless the change sync started from is gone, and jj's failure."""
+    started: bool
+    failure: RunError | None = None
 
 
 class JjBackend:
@@ -166,16 +169,19 @@ class JjBackend:
         merge above it."""
         workspace = self.workspace
         sync = sync_branch_name(workspace.directory)
-        log.heading(f'Checking for the latest {sync}')
-        if workspace.sync_bookmark() is None:
-            raise no_sync_branch(sync, self.words)
-        tip = _unconflicted(sync, workspace.bookmarks[sync])
-        if not is_ancestor(tip, workspace.tip.commit, workspace.directory):
-            raise not_on_sync_tip('The change', sync, self.words)
-        merges = merges_above(tip, workspace.tip.commit, workspace.directory)
-        if merges:
-            raise has_merge('The change', merges[0], sync, self.words)
-        log.success('Based on it')
+
+        def check() -> Result[None]:
+            if workspace.sync_bookmark() is None:
+                raise no_sync_branch(sync, self.words)
+            tip = _unconflicted(sync, workspace.bookmarks[sync])
+            if not is_ancestor(tip, workspace.tip.commit, workspace.directory):
+                raise not_on_sync_tip('The change', sync, self.words)
+            merges = merges_above(
+                tip, workspace.tip.commit, workspace.directory)
+            if merges:
+                raise has_merge('The change', merges[0], sync, self.words)
+            return ok('Based on it')
+        run_job(f'Checking for the latest {sync}', check)
 
     def check_base(self, base: str, name: str, recorded: bool = False) -> None:
         """Raise CommandError, calling it name, unless base is below the change and contains the sync bookmark's
@@ -202,27 +208,31 @@ class JjBackend:
 
         Raises CommandError if tracked files changed since jj's snapshot, which the checkouts would overwrite."""
         workspace = self.workspace
-        workspace.check_unchanged()
-        head = get_head_commit(workspace.directory)
+        change = f'jj change {workspace.working.change_id[:8]}'
+
+        def find() -> Result[str]:
+            workspace.check_unchanged()
+            head: str = get_head_commit(workspace.directory)
+            return ok(change, head, change=workspace.working.change_id, head=head)
+        head = run_job('Finding where to return', find)
 
         def checkout(commit: str) -> None:
             workspace.checkout(commit)
             self._checked_out = commit
 
-        def restore() -> None:
-            log.heading(
-                f'Returning to jj change {workspace.working.change_id[:8]}')
+        def back() -> Result[None]:
             self._checked_out = None
             workspace.restore_working(head)
+            return ok(f'Files of {change} back')
 
-        def report(error: RunError) -> None:
-            log.error(
-                f"Could not put the working change's files back: {error}")
-            log.info(
-                'Run these before any jj command, so jj does not snapshot the files of another commit:')
-            for command in workspace.restore_hint(head):
-                log.info(command)
-        with restoring(restore, report):
+        def restore() -> None:
+            run_job(f'Returning to {change}', back)
+
+        def unrestored(error: RunError) -> str:
+            return '\n'.join([f"Could not put the working change's files back: {error}. Run these before any jj "
+                              'command, so jj does not snapshot the files of another commit:',
+                              *workspace.restore_hint(head)])
+        with restoring(restore, unrestored):
             yield checkout
 
     def prepare_sync(self, branch: str | None) -> str:
@@ -230,27 +240,29 @@ class JjBackend:
 
         Raises CommandError when it does not exist, is conflicted, or points at the working change."""
         workspace = self.workspace
-        log.heading('Finding sync bookmark')
-        name = choose_sync_branch(
-            workspace.directory, branch, lambda name: name in workspace.bookmarks, 'bookmark')
-        commit = _unconflicted(name, workspace.bookmarks[name])
-        if commit == workspace.working.commit:
-            _refuse_bookmark_at_working(workspace, name)
-        self._sync = _Sync(name, commit, workspace.tip.change_id[:12], workspace.working is workspace.tip,
-                           get_head_commit(workspace.directory), workspace.tip.commit == commit)
-        log.success(name)
-        return commit
+
+        def find() -> Result[str]:
+            name = choose_sync_branch(
+                workspace.directory, branch, lambda name: name in workspace.bookmarks, 'bookmark')
+            commit = _unconflicted(name, workspace.bookmarks[name])
+            if commit == workspace.working.commit:
+                _refuse_bookmark_at_working(workspace, name)
+            self._sync = _Sync(name, commit, workspace.tip.change_id[:12], workspace.working is workspace.tip,
+                               get_head_commit(workspace.directory), workspace.tip.commit == commit)
+            return ok(name, commit, bookmark=name)
+        return run_job('Finding sync bookmark', find)
 
     def start_sync(self) -> None:
         """Put the sync bookmark's files on disk; on the bookmark they are there already, and HEAD only detaches."""
         sync = self._prepared()
-        log.heading(f'Checking out sync bookmark {sync.bookmark}')
-        if sync.on_sync_branch:
-            self.workspace.detach_head(sync.commit)
-            log.success('Already on it')
-            return
-        self.workspace.checkout(sync.commit)
-        log.success(f'From {sync.start}')
+
+        def check_out() -> Result[None]:
+            if sync.on_sync_branch:
+                self.workspace.detach_head(sync.commit)
+                return ok('Already on it')
+            self.workspace.checkout(sync.commit)
+            return ok(f'From {sync.start}')
+        run_job(f'Checking out sync bookmark {sync.bookmark}', check_out)
 
     def resume_sync(self, sync_branch: str, tip: str, start: dict[str, str | bool], pass_subject: str | None) -> str:
         """Check the sync bookmark is at tip, or at a commit on it with pass_subject, the crash window, and the working
@@ -258,50 +270,54 @@ class JjBackend:
 
         Raises CommandError, naming the way out, where it isn't."""
         workspace = self.workspace
-        log.heading(f'Checking sync bookmark {sync_branch}')
-        if sync_branch not in workspace.bookmarks:
-            raise no_sync_branch(sync_branch, self.words)
-        at = _unconflicted(sync_branch, workspace.bookmarks[sync_branch])
-        # jj's commit_sync moves the bookmark once the commit is made, so a crash leaves it on the pass's commit.
-        moved_by_pass = False
-        if at != tip and pass_subject is not None:
-            revision = workspace.resolve(at)
-            moved_by_pass = revision.parents == [tip] and revision.description.split('\n', 1)[
-                0] == pass_subject
-        if at != tip and not moved_by_pass:
-            if is_ancestor(tip, at, workspace.directory):
-                synced = [description for _, _, description in workspace.changes_above(tip, at)
-                          if is_sync_subject(description)]
-                if synced:
-                    for description in synced:
-                        log.info(description)
-                    raise StaleSyncProgress()
-            raise CommandError(f'jj bookmark "{sync_branch}" moved since the interrupted sync left it at {tip[:12]}. '
-                               f'Put it back with "jj bookmark set {sync_branch} -r {tip} --allow-backwards", then run '
-                               f'"{command()} sync" again, {give_up()}.')
-        # Before a pass commits, the stack sync started from sits on the recorded commit too, beside the snapshot.
-        start_stack = set() if start['on-sync-branch'] else {
-            change for _, change, _ in workspace.changes_above(tip, f'({changes_revset([str(start["change"])])})')}
+        stale: list[str] = []
 
-        def back() -> str:
-            children = [change for change in workspace.children(
-                tip) if change not in start_stack]
-            return (' or '.join(f'"jj edit {change[:12]}"' for change in children) if children
-                    else f'"jj new {tip[:12]}"')
-        if not is_ancestor(tip, workspace.working.commit, workspace.directory):
-            raise CommandError(f'The working change is not above {sync_branch}, where the interrupted sync left its '
-                               f'files. Return to them with {back()}, then run "{command()} sync" again, {give_up()}.')
-        above = workspace.changes_above(tip)
-        if start_stack & {change for _, change, _ in above}:
-            raise CommandError(f'The working change is on the stack the interrupted sync started from, not on the '
-                               f'files it left on {sync_branch}. Return to them with {back()}, then run "{command()} '
-                               f'sync" again, {give_up()}.')
-        head = get_head_commit(workspace.directory)
-        log.success(f'At {tip[:12]}')
-        self._sync = _Sync(sync_branch, tip, str(start['change']), bool(start['edited']),
-                           head, bool(start['on-sync-branch']),
-                           snapshots=[change for _, change, _ in above], above=above, bookmark_at=at)
-        return tip
+        def check() -> Result[str]:
+            if sync_branch not in workspace.bookmarks:
+                raise no_sync_branch(sync_branch, self.words)
+            at = _unconflicted(sync_branch, workspace.bookmarks[sync_branch])
+            # jj's commit_sync moves the bookmark once the commit is made, so a crash leaves it on the pass's commit.
+            moved_by_pass = False
+            if at != tip and pass_subject is not None:
+                revision = workspace.resolve(at)
+                moved_by_pass = revision.parents == [tip] and revision.description.split('\n', 1)[
+                    0] == pass_subject
+            if at != tip and not moved_by_pass:
+                if is_ancestor(tip, at, workspace.directory):
+                    stale.extend(description for _, _, description in workspace.changes_above(tip, at)
+                                 if is_sync_subject(description))
+                    if stale:
+                        return warn(f'{plural(len(stale), "sync commit")} made since the interrupted sync', tip,
+                                    report=[Items('Synced since', stale)])
+                raise CommandError(f'jj bookmark "{sync_branch}" moved since the interrupted sync left it at {tip[:12]}. '
+                                   f'Put it back with "jj bookmark set {sync_branch} -r {tip} --allow-backwards", then run '
+                                   f'"{command()} sync" again, {give_up()}.')
+            # Before a pass commits, the stack sync started from sits on the recorded commit too, beside the snapshot.
+            start_stack = set() if start['on-sync-branch'] else {
+                change for _, change, _ in workspace.changes_above(tip, f'({changes_revset([str(start["change"])])})')}
+
+            def back() -> str:
+                children = [change for change in workspace.children(
+                    tip) if change not in start_stack]
+                return (' or '.join(f'"jj edit {change[:12]}"' for change in children) if children
+                        else f'"jj new {tip[:12]}"')
+            if not is_ancestor(tip, workspace.working.commit, workspace.directory):
+                raise CommandError(f'The working change is not above {sync_branch}, where the interrupted sync left its '
+                                   f'files. Return to them with {back()}, then run "{command()} sync" again, {give_up()}.')
+            above = workspace.changes_above(tip)
+            if start_stack & {change for _, change, _ in above}:
+                raise CommandError(f'The working change is on the stack the interrupted sync started from, not on the '
+                                   f'files it left on {sync_branch}. Return to them with {back()}, then run "{command()} '
+                                   f'sync" again, {give_up()}.')
+            head = get_head_commit(workspace.directory)
+            self._sync = _Sync(sync_branch, tip, str(start['change']), bool(start['edited']),
+                               head, bool(start['on-sync-branch']),
+                               snapshots=[change for _, change, _ in above], above=above, bookmark_at=at)
+            return ok(f'At {tip[:12]}', tip)
+        revision = run_job(f'Checking sync bookmark {sync_branch}', check)
+        if stale:
+            raise attach(StaleSyncProgress(), Items('Synced since', stale))
+        return revision
 
     def commits_above(self, tip: str) -> list[AboveCommit]:
         """The described changes above tip, oldest first, each with a jj show of its commit, which still resolves once
@@ -350,23 +366,26 @@ class JjBackend:
         sync = self._prepared()
         if sync.on_sync_branch:
             return
-        log.heading(f'Returning to {sync.start}')
-        self.workspace.restore_working(sync.head)
-        log.success(sync.start)
 
-    def fail_sync(self, resumable: bool) -> None:
+        def back() -> Result[None]:
+            self.workspace.restore_working(sync.head)
+            return ok(sync.start)
+        run_job(f'Returning to {sync.start}', back)
+
+    def fail_sync(self, resumable: bool) -> str | None:
         """Exclude what jj's next snapshot would wrongly track, and say where the sync stays."""
         sync = self._prepared()
         leave_out_case_only_ignored(self.workspace.directory)
         if resumable:
             back = '' if sync.on_sync_branch else f', which rebases your changes and returns to {sync.start}'
-            log.warning(f'Staying on {sync.bookmark}: jj makes a new working change there, holding the files as '
-                        f'Perforce left them. Run "{command()} sync" to finish it{back}, {give_up()}. After a "jj edit" '
-                        'elsewhere, return to that working change with "jj edit" first.')
-        elif not sync.on_sync_branch:
-            log.warning(f'Staying on {sync.bookmark}: jj makes a new working change there, holding the files as '
-                        f'Perforce left them, and nothing is rebased. Your changes are as they were; return with '
-                        f'"{sync.return_command}" once it is sorted out.')
+            return (f'Staying on {sync.bookmark}: jj makes a new working change there, holding the files as '
+                    f'Perforce left them. Run "{command()} sync" to finish it{back}, {give_up()}. After a "jj edit" '
+                    'elsewhere, return to that working change with "jj edit" first.')
+        if not sync.on_sync_branch:
+            return (f'Staying on {sync.bookmark}: jj makes a new working change there, holding the files as '
+                    f'Perforce left them, and nothing is rebased. Your changes are as they were; return with '
+                    f'"{sync.return_command}" once it is sorted out.')
+        return None
 
     def finish_sync(self, state: str, rebase: bool) -> None:
         """Exclude what jj would wrongly track; the rebase and the return wait for after_lock, outside jj's lock."""
@@ -382,58 +401,58 @@ class JjBackend:
             return
         workspace = self.workspace
         if sync.snapshots:
-            log.heading(
-                f"Dropping the interrupted sync's {plural(len(sync.snapshots), 'snapshot change')}")
-            # A snapshot change still holds the files as Perforce left them; once jj is past it, nothing needs it.
-            # With no pass left to commit, jj is still on it, and an unwound change, still described, becomes a plain
-            # one.
-            workspace.undescribe_working(sync.snapshots)
-            workspace.abandon_unless_working(sync.snapshots)
-            log.success('Dropped')
+            def drop() -> Result[None]:
+                # A snapshot change still holds the files as Perforce left them; once jj is past it, nothing needs
+                # it. With no pass left to commit, jj is still on it, and an unwound change, still described, becomes
+                # a plain one.
+                workspace.undescribe_working(sync.snapshots)
+                workspace.abandon_unless_working(sync.snapshots)
+                return ok('Dropped')
+            run_job(
+                f"Dropping the interrupted sync's {plural(len(sync.snapshots), 'snapshot change')}", drop)
         if sync.on_sync_branch:
             return
         at, rebase = sync.finished
-        log.heading(
-            f'Rebasing your changes onto {sync.bookmark}' if rebase else f'Returning to {sync.start}')
-        if not workspace.change_exists(sync.start):
-            log.warning(
-                f'Staying on {sync.bookmark}, as {sync.start}, where sync started, no longer exists.')
-            return
         rebase_command = f'jj rebase -b {sync.start} -d {sync.bookmark}'
-        failure = None
+        gone = warn(f'Staying on {sync.bookmark}, as {sync.start}, where sync started, no longer exists.',
+                    _Rebased(False))
+        rebased = _Rebased(True)
         if rebase:
-            try:
-                workspace.rebase_branch(sync.start, sync.commit)
-            except RunError as error:
-                failure = error
-            else:
-                self._report_conflicts(sync)
-            log.heading(f'Returning to {sync.start}')
-        if not workspace.working_is_empty():
-            log.warning(f'Staying on {sync.bookmark}, with the merged local changes in the working change. Review '
-                        f'them, then return with "{sync.return_command}".')
-        else:
+            rebased = run_job(f'Rebasing your changes onto {sync.bookmark}',
+                              lambda: self._rebase(sync) if workspace.change_exists(sync.start) else gone)
+            if not rebased.started:
+                return
+
+        def back() -> Result[_Rebased]:
+            if not rebase and not workspace.change_exists(sync.start):
+                return gone
+            if not workspace.working_is_empty():
+                return warn(f'Staying on {sync.bookmark}, with the merged local changes in the working change. '
+                            f'Review them, then return with "{sync.return_command}".', rebased)
             workspace.return_to(sync.start, sync.editing)
-            log.success(sync.start)
+            show(Fact('Back on', sync.start))
             if rebase:
-                log.success(f'{sync.bookmark} is now at {at}.')
-            else:
-                log.warning(
-                    f'{sync.bookmark} is now at {at}. Run "{rebase_command}" to bring your changes up to date.')
+                return ok(f'{sync.bookmark} is now at {at}.', rebased)
+            return warn(f'{sync.bookmark} is now at {at}. Run "{rebase_command}" to bring your changes up to date.',
+                        rebased)
+        run_job(f'Returning to {sync.start}', back)
+        failure = rebased.failure
         if failure is not None:
             raise CommandError(f'{sync.bookmark} reached {at}, but jj could not rebase your changes: {failure}. '
                                f'Run: {rebase_command}', failure.returncode) from failure
 
-    def _report_conflicts(self, sync: _Sync) -> None:
-        """List the changes the rebase recorded conflicts in."""
+    def _rebase(self, sync: _Sync) -> Result['_Rebased']:
+        """Rebase the changes sync started from onto the sync bookmark; with jj's failure, raised once the return is
+        done, else showing the changes it recorded conflicts in."""
+        try:
+            self.workspace.rebase_branch(sync.start, sync.commit)
+        except RunError as error:
+            return warn(f'jj could not rebase your changes: {error}', _Rebased(True, error))
         conflicted = self.workspace.conflicted_since(sync.commit)
         if not conflicted:
-            log.success(f'Rebased onto {sync.bookmark}')
-            return
-        for line in conflicted:
-            log.info(line)
-        log.warning(
-            'jj recorded conflicts in the changes above. Resolve them with jj.')
+            return ok(f'Rebased onto {sync.bookmark}', _Rebased(True))
+        report(Items('Conflicted', conflicted))
+        return warn('jj recorded conflicts in the changes above. Resolve them with jj.', _Rebased(True))
 
     def _prepared(self) -> _Sync:
         assert self._sync is not None, 'prepare_sync comes first'

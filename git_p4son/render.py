@@ -1,0 +1,375 @@
+"""The sinks that render the event stream: the terminal, as flat text or an indented tree."""
+
+import shutil
+import sys
+import threading
+from typing import Any, TextIO
+
+from .events import Event
+from .prompt import prompt_choice, prompt_menu, prompt_numbered
+from .questions import Question
+
+_HEADING_PREFIX = '#'
+
+_GREEN = '\033[32m'
+_YELLOW = '\033[33m'
+_CYAN = '\033[36m'
+_MAGENTA = '\033[35m'
+_RED = '\033[31m'
+_ORANGE = '\033[38;5;208m'
+_RESET = '\033[0m'
+_CLEAR_TO_EOL = '\033[K'
+
+
+class Color:
+    """Semantic color assignments."""
+    HEADING = _MAGENTA
+    COMMAND = _CYAN
+    SUCCESS = _GREEN
+    ERROR = _RED
+    WARNING = _ORANGE
+    ADD = _GREEN
+    DELETE = _RED
+    MODIFY = _YELLOW
+    UNTRACKED = _ORANGE
+
+
+def _is_tty(stream: TextIO) -> bool:
+    """Return True if the stream is an interactive terminal."""
+    return hasattr(stream, 'isatty') and stream.isatty()
+
+
+def _color(text: str, color: str, stream: TextIO) -> str:
+    """Wrap text in ANSI color codes if the stream supports color."""
+    if _is_tty(stream):
+        return f'{color}{text}{_RESET}'
+    return text
+
+
+def _color_status(status: str, color: str, stream: TextIO) -> str:
+    """Format status, colored if the stream supports color."""
+    return f'[{_color(status, color, stream)}]'
+
+
+def truncate_to_terminal_width(line: str) -> str:
+    """Return line shortened to one terminal row if needed."""
+    width = shutil.get_terminal_size(fallback=(120, 20)).columns
+    # Leave room for the spinner character appended by _spin.
+    max_len = max(20, width - 2)
+    if len(line) <= max_len:
+        return line
+
+    placeholder = ' ... '
+    keep = max_len - len(placeholder)
+    prefix_len = keep // 2
+    suffix_len = keep - prefix_len
+    return f'{line[:prefix_len]}{placeholder}{line[-suffix_len:]}'
+
+
+_SPINNER_CHARS = '|/-\\'
+_SPINNER_INTERVAL = 0.1  # seconds between frames
+
+_STATUS_COLORS = {'ok': Color.SUCCESS, 'warn': Color.WARNING}
+_FILE_PREFIXES = {
+    'add': ('+', Color.ADD),
+    'delete': ('-', Color.DELETE),
+    'modify': ('~', Color.MODIFY),
+    'move': ('>', Color.MODIFY),
+    'untracked': ('?', Color.UNTRACKED),
+}
+
+
+class TerminalRenderer:
+    """Draws the events for a person: flat, as git-p4son always has, or as a tree indented by depth.
+
+    Flat output shows no root job, and a job that started others gets a heading of its own for its result."""
+
+    def __init__(self, tree: bool = False) -> None:
+        self.tree = tree
+        self.verbose = False
+        self._heading_count = 0
+        self._command_line_open = False
+        self._spinner_thread: threading.Thread | None = None
+        self._spinner_stop = threading.Event()
+        self._spinner_line = ''
+        self._spinner_final_line = ''
+        self._jobs: dict[int, tuple[str, bool, bool]] = {}
+        self._parents: set[int] = set()
+        self._root: int | None = None
+        self._root_title = ''
+        # The command's own job's result, and the run's warnings with their jobs' titles, for the run's report.
+        self._result: tuple[str, str] | None = None
+        self._warnings: list[tuple[str, str]] = []
+        self._done: list[tuple[str, list[dict[str, Any]]]] = []
+        # The items jobs still running showed for the run's report, by job.
+        self._shown: dict[int, list[dict[str, Any]]] = {}
+
+    def handle(self, event: Event) -> None:
+        if event.kind == 'error':
+            self._error(event.data['text'], event.quiet)
+            return
+        if event.kind == 'job_end' and 'failure' in event.data:
+            # The failure that ended the run, which goes to stderr even in quiet mode.
+            if not event.quiet:
+                self.close_command_line()
+            self._jobs.pop(event.job, None)
+            self._failure_report(event.data['failure'], event.quiet)
+            return
+        if event.quiet or event.kind in ('command_end', 'violation', 'workspace'):
+            return
+        self.close_command_line()
+        pad = '  ' * max(event.depth, 0) if self.tree else ''
+        data = event.data
+        if event.kind == 'job_start':
+            self._job_start(event, pad)
+        elif event.kind == 'job_end':
+            self._job_end(event, pad)
+        elif event.kind == 'item':
+            if data['report']:
+                self._shown.setdefault(event.job, []).append(data['item'])
+            self._items([data['item']], pad, sys.stdout)
+        elif event.kind == 'status':
+            if data['status'] == 'warn':
+                self._warnings.append(
+                    (self._jobs.get(event.job, ('', False, False))[0], data['text']))
+            self._status(data['status'], data['text'], pad)
+        elif event.kind == 'command':
+            self._command(pad + f'> {data["line"]}', data['truncate'])
+        elif event.kind == 'info':
+            for line in data['text'].splitlines() or ['']:
+                print(pad + line)
+        elif event.kind == 'output':
+            if data['stderr']:
+                sys.stdout.flush()
+            print(pad + data['line'],
+                  file=sys.stderr if data['stderr'] else sys.stdout)
+        elif event.kind == 'file':
+            symbol, color = _FILE_PREFIXES.get(data['change'], ('?', _RESET))
+            print(f'{pad}  {_color(symbol, color, sys.stdout)} {data["path"]}')
+        elif event.kind == 'stdin':
+            if self.verbose:
+                print(pad + 'stdin:')
+                for line in data['text'].splitlines():
+                    print(f'{pad}  {line}')
+        elif event.kind == 'elapsed':
+            print(f'{pad}elapsed: {data["duration"]}')
+        elif event.kind == 'answer' and data['source'] == 'given':
+            print(f'{pad}{data["text"]} {data["answer"]} (given)')
+
+    def answer(self, question: Question, depth: int) -> str | None:
+        """Ask question on the terminal, under what it is about; None at the end of input."""
+        self.close_command_line()
+        pad = '  ' * max(depth, 0) if self.tree else ''
+        if question.about or question.descriptions:
+            print()
+        for line in question.about:
+            print(pad + line)
+        if question.descriptions:
+            return prompt_menu(question.text, list(zip(question.options, question.descriptions)), question.default,
+                               pad)
+        if question.numbered:
+            return prompt_numbered(question.text, list(question.options), pad)
+        return prompt_choice(question.text, list(question.options), question.default, pad)
+
+    def _job_start(self, event: Event, pad: str) -> None:
+        legacy, root = bool(event.data['legacy']), bool(event.data.get('root'))
+        self._jobs[event.job] = (event.data['title'], legacy, root)
+        if root:
+            self._root, self._root_title = event.job, event.data['title']
+            self._result, self._warnings, self._done, self._shown = None, [], [], {}
+        if event.parent is not None:
+            self._parents.add(event.parent)
+        if self.tree or not root:
+            self._heading(event.data['title'], pad, event.depth)
+
+    def _job_end(self, event: Event, pad: str) -> None:
+        title, legacy, root = self._jobs.pop(event.job, ('', True, False))
+        status, message = event.data['status'], event.data['message']
+        reported = [*self._shown.get(event.job, []),
+                    *event.data.get('report', [])]
+        if reported and status != 'error':
+            self._shown.pop(event.job, None)
+            self._done.append((title, reported))
+        if status == 'error' and event.data.get('origin') and not root:
+            # The failing step's status line; the run's report of it follows at the end, with how to go on.
+            first = (message.splitlines() or [''])[0]
+            if not self.tree and event.job in self._parents:
+                self._heading(f'{title} failed', pad, event.depth)
+            self._items(event.data.get('items', []), pad, sys.stdout)
+            print(f'{pad}{_color_status("failed", Color.ERROR, sys.stdout)} {first}')
+        if legacy or status not in _STATUS_COLORS:
+            return
+        if root:
+            self._success_report(title, status, message)
+            return
+        items = event.data.get('report', [])
+        # The command's own job, such as Update feat, whose result the run's report gives in flat mode.
+        command = self._root is not None and event.parent == self._root and event.job in self._parents
+        if command:
+            self._result = (status, message)
+        elif status == 'warn':
+            self._warnings.append((title, message))
+        if self.tree:
+            self._items(items, pad, sys.stdout)
+            self._status(status, message or 'Done', pad)
+        elif not command:
+            if event.job in self._parents:
+                self._heading(f'{title} done', pad, event.depth)
+            self._items(items, pad, sys.stdout)
+            self._status(status, message, pad)
+        self._parents.discard(event.job)
+
+    def _items(self, items: list[dict[str, Any]], pad: str, stream: TextIO) -> None:
+        for item in items:
+            for line in _item_lines(item, stream):
+                print(pad + line, file=stream)
+
+    def _success_report(self, title: str, status: str, message: str) -> None:
+        """What the run did, from the command's own job and the root's result, every warning it gave and the jobs'
+        report items, under their titles."""
+        results = [result for result in (
+            self._result, (status, message)) if result and result[1]]
+        if not results and not self._warnings and not self._done:
+            return
+        self._heading(f'{title} done', '', 0)
+        # The details first, then the status lines that sum the run up, as in any step.
+        for job_title, items in self._done:
+            print(job_title)
+            self._items(items, '  ', sys.stdout)
+        for result_status, text in results:
+            self._status(result_status, text, '')
+        for job_title, text in self._warnings:
+            self._status(
+                'warn', f'{job_title}: {text}' if job_title else text, '')
+
+    def _failure_report(self, report: dict[str, Any], quiet: bool) -> None:
+        """The failure that ended the run: what the jobs that succeeded reported, the job stack down to where it was
+        raised, each with the items it attached, the error under the last, and what to do next; quiet, only the
+        error and the advice."""
+        sys.stdout.flush()
+        err = sys.stderr
+        status = _color_status('err', Color.ERROR, err)
+        first, *rest = report['error'] or ['']
+        if quiet:
+            for line in [f'{status} {first}', *rest, *report['advice']]:
+                print(line, file=err)
+            return
+        if self._heading_count > 0:
+            print(file=err)
+        self._heading_count += 1
+        print(_color(f'{_HEADING_PREFIX} {self._root_title} failed',
+              Color.HEADING, err), file=err)
+        if self._done:
+            print('Done before it failed:', file=err)
+            for job_title, items in self._done:
+                print(f'  {job_title}', file=err)
+                self._items(items, '    ', err)
+        self._items(report['items'], '', err)
+        pad = ''
+        if report['stack']:
+            print('Job stack:', file=err)
+            for entry in report['stack']:
+                print(f'  {entry["title"]}', file=err)
+                self._items([*self._shown.get(entry['job'], []),
+                            *entry['items']], '    ', err)
+            pad = '    '
+        print(f'{pad}{status} {first}', file=err)
+        for line in rest:
+            print(f'{pad}{line}', file=err)
+        if report['advice']:
+            print('Next:', file=err)
+            for line in report['advice']:
+                print(f'  {line}', file=err)
+
+    def _heading(self, text: str, pad: str, depth: int) -> None:
+        # A tree separates only the steps of the command itself, as its indent shows the rest.
+        if self._heading_count > 0 and (not self.tree or depth <= 1):
+            print()
+        self._heading_count += 1
+        print(pad + _color(f'{_HEADING_PREFIX} {text}',
+              Color.HEADING, sys.stdout))
+
+    def _status(self, status: str, text: str, pad: str) -> None:
+        print(
+            f'{pad}{_color_status(status, _STATUS_COLORS[status], sys.stdout)} {text}')
+
+    def _error(self, text: str, quiet: bool) -> None:
+        if not quiet:
+            self.close_command_line()
+        # A piped stdout is block-buffered; flush it so merged output keeps its order.
+        sys.stdout.flush()
+        print(f'{_color_status("err", Color.ERROR, sys.stderr)} {text}',
+              file=sys.stderr)
+
+    def _command(self, full_line: str, truncate: bool) -> None:
+        if not _is_tty(sys.stdout):
+            # No terminal: print the full line once, without a spinner.
+            print(self._format_command_line(full_line))
+            return
+        line = truncate_to_terminal_width(full_line) if truncate else full_line
+        print(self._format_command_line(line), end='', flush=True)
+        self._command_line_open = True
+        self._spinner_line = line
+        self._spinner_final_line = full_line
+
+    def start_spinner(self) -> None:
+        """Start the spinner at the end of the open command line."""
+        if not self._command_line_open:
+            return
+        self._spinner_stop.clear()
+        self._spinner_thread = threading.Thread(target=self._spin, daemon=True)
+        self._spinner_thread.start()
+
+    def close_command_line(self) -> None:
+        """Stop the spinner and reprint the clean command line, or end a command line left open without one."""
+        if self._spinner_thread is None:
+            if self._command_line_open:
+                print()
+                self._command_line_open = False
+            return
+        self._spinner_stop.set()
+        self._spinner_thread.join()
+        self._spinner_thread = None
+        sys.stdout.write(f'\r{_CLEAR_TO_EOL}')
+        line = self._format_command_line(self._spinner_final_line)
+        sys.stdout.write(f'{line}{_CLEAR_TO_EOL}\n')
+        sys.stdout.flush()
+        self._command_line_open = False
+
+    def _format_command_line(self, line: str) -> str:
+        """Return a command line with a colored prompt when supported."""
+        stripped = line.lstrip(' ')
+        if _is_tty(sys.stdout) and stripped.startswith('> '):
+            pad = line[:len(line) - len(stripped)]
+            return f'{pad}{Color.COMMAND}>{_RESET} {stripped[2:]}'
+        return line
+
+    def _spin(self) -> None:
+        """Background thread: animate the spinner."""
+        idx = 0
+        line = self._spinner_line
+        while not self._spinner_stop.wait(_SPINNER_INTERVAL):
+            char = _SPINNER_CHARS[idx % len(_SPINNER_CHARS)]
+            sys.stdout.write(f'\r{line} {char}')
+            sys.stdout.flush()
+            idx += 1
+
+
+def _item_lines(item: dict[str, Any], stream: TextIO) -> list[str]:
+    """A report item's lines, by its shape alone."""
+    shape, label = item['shape'], item['label']
+    if shape == 'fact':
+        return [f'{label}: {item["value"]}']
+    if shape == 'items':
+        return [f'{label}:', *(f'  {entry}' for entry in item['entries'])]
+    if shape == 'files':
+        lines = [f'{label}:']
+        for file in item['files']:
+            symbol, color = _FILE_PREFIXES.get(file['change'], ('?', _RESET))
+            lines.append(f'  {_color(symbol, color, stream)} {file["path"]}')
+        return lines
+    rows: list[list[str]] = item['rows']
+    widths = [max(len(row[column]) for row in rows if column < len(row))
+              for column in range(max((len(row) for row in rows), default=0))]
+    return [f'{label}:', *('  ' + '  '.join(cell.ljust(widths[column]) for column, cell in enumerate(row)).rstrip()
+                           for row in rows)]

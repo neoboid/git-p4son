@@ -1229,6 +1229,13 @@ asks no questions: a question is an event, with its `key`, `options` and `defaul
 changelist, still prints as it does with `--porcelain`, on lines of its own between the events: a reader takes the
 lines that start with `{` as events and the rest as the result.
 
+### Log files
+
+Every run in a workspace also writes its events to a JSON lines file in `.git-p4son/logs/`, named by its start time,
+process and command, such as `20261129-102234-4711-sync.jsonl`. The file holds what the terminal shows and more:
+the steps `--porcelain` leaves out, and up to the last 500 lines of what each command printed. The newest 50 are
+kept. Set `[core] log = false` in `.git-p4son/config.toml` to write none.
+
 ## Configuration
 
 git-p4son keeps its per-repository settings in `.git-p4son/config.toml`. `init`, `writable` and `sync-split-users`
@@ -1242,6 +1249,8 @@ write most of them; the rest you edit by hand.
   base and the branch. `auto` means jj in a [jj workspace](#jujutsu-jj) and git otherwise
 - `[core] output` (`"text"`, `"tree"` or `"json"`, default `"text"`): how commands show their steps when `--output`
   is left out. See [Output](#output)
+- `[core] log` (`true` or `false`, default `true`): whether each run writes a [log file](#log-files) to
+  `.git-p4son/logs/`
 - `[sync] branch` (string, set by `init`): the sync branch, which `sync` commits onto from whatever branch you are
   on. Without it, `sync` uses `main`. See [Sync Command](#sync-command)
 - `[sync] split-users` (list of strings, default empty): the users whose changelists `sync` gives a commit each;

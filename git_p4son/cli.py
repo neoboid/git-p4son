@@ -5,7 +5,7 @@ import os
 import sys
 from importlib.resources import files
 from typing import cast
-from . import __version__, jj
+from . import CONFIG_DIR, __version__, jj
 from .backend import BACKENDS, open_backend, resolve_branch_keyword
 from .cherry_pick import cherry_pick_command
 from .sync import sync_command
@@ -26,7 +26,7 @@ from .init import init_command
 from .common import CommandError
 from .git import branch_name, get_workspace_dir
 from .jobs import Result, Workspace, failure_report, in_workspace, reported, job, ok, run_job, warn, workspace
-from .config import get_choice
+from .config import ensure_config_dir, get_choice, get_setting, is_set_up
 from .log import OUTPUT_MODES, OutputMode, log
 from .complete import run_complete
 from .skill import skill_install_command, skill_show_command
@@ -733,9 +733,11 @@ def _run_command(args: argparse.Namespace) -> int:
                            f'Use "git-p4son {args.command} -h" for help.')
 
     if not getattr(args, 'needs_workspace', True):
+        log.file_log.discard()
         return _run_handler(args)
 
     args.workspace_dir = find_workspace()
+    _open_log_file(args.workspace_dir, args.command)
 
     dry_run = getattr(args, 'dry_run', False)
     snapshots = getattr(args, 'snapshot', True)
@@ -745,6 +747,22 @@ def _run_command(args: argparse.Namespace) -> int:
         args.backend = backend
         with in_workspace(Workspace(args.workspace_dir, backend)):
             return _run_in_workspace(args)
+
+
+def _open_log_file(workspace_dir: str, command: str) -> None:
+    """Write the run's events to .git-p4son/logs in a set-up workspace, unless core.log is false.
+
+    One that can't be written leaves the run without a log file."""
+    # init's workspace_lock reads the folder as the workspace being set up, so a command doesn't make it.
+    if not is_set_up(workspace_dir) or not get_setting(workspace_dir, 'core', 'log', bool, True):
+        log.file_log.discard()
+        return
+    try:
+        ensure_config_dir(workspace_dir)
+        log.file_log.open(os.path.join(
+            workspace_dir, CONFIG_DIR, 'logs'), command)
+    except OSError:
+        log.file_log.discard()
 
 
 def _run_in_workspace(args: argparse.Namespace) -> int:
@@ -908,6 +926,8 @@ def main() -> int:
     except Exception as e:
         _report(e)
         return 1
+    finally:
+        log.file_log.close()
 
 
 if __name__ == '__main__':

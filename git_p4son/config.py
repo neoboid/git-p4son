@@ -10,6 +10,11 @@ from .common import CommandError
 from .toml_writer import format_key, format_value
 
 
+def is_set_up(workspace_dir: str) -> bool:
+    """Whether the workspace has its config dir, which init makes."""
+    return os.path.isdir(os.path.join(workspace_dir, CONFIG_DIR))
+
+
 def ensure_config_dir(workspace_dir: str) -> None:
     """Create the config dir with a .gitignore that ignores everything in it."""
     config_dir = os.path.join(workspace_dir, CONFIG_DIR)

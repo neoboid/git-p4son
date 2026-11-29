@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import sys
 import time
 import unittest
@@ -15,7 +16,8 @@ from typing import cast
 
 from git_p4son.jobs import ok, run_job
 from git_p4son.log import Log, _truncate_to_terminal_width, log, plural
-from git_p4son.render import TerminalRenderer
+from git_p4son.events import Event
+from git_p4son.render import FileLog, TerminalRenderer
 from tests.helpers import stray_lines
 
 
@@ -117,6 +119,50 @@ class TestJsonOutput(unittest.TestCase):
         self.assertEqual(kinds, ['command', 'stdin', 'command_end'])
         self.assertEqual((end['returncode'], 'stdout' in end,
                          'stderr' in end), (0, False, False))
+
+
+class TestFileLog(unittest.TestCase):
+    def event(self, kind, **data):
+        return Event(kind, 1, None, 0, False, 0.0, data)
+
+    def written(self, *events, discard=False):
+        file_log = FileLog()
+        for event in events:
+            file_log.handle(event)
+        if discard:
+            file_log.discard()
+        with tempfile.TemporaryDirectory() as folder:
+            file_log.open(folder, 'sync')
+            file_log.close()
+            [name] = os.listdir(folder)
+            with open(os.path.join(folder, name), encoding='utf-8') as f:
+                return [json.loads(line) for line in f]
+
+    def test_keeps_the_last_lines_of_what_a_command_printed_and_was_sent(self):
+        many = [f'line {n}' for n in range(600)]
+        sent, ended = self.written(self.event('stdin', text='\n'.join(many)),
+                                   self.event('command_end', returncode=0, stdout=many, stderr=b'\0\1'))
+        self.assertEqual(sent['text'], many[100:])
+        self.assertEqual((ended['stdout'], ended['stderr']),
+                         (many[100:], {'bytes': 2}))
+
+    def test_a_run_after_one_closed_gets_a_file_of_its_own_with_all_its_events(self):
+        file_log = FileLog()
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            file_log.handle(self.event('info', text='first run'))
+            file_log.open(first, 'sync')
+            file_log.close()
+            file_log.handle(self.event('info', text='second run'))
+            file_log.open(second, 'sync')
+            file_log.close()
+            [name] = os.listdir(second)
+            with open(os.path.join(second, name), encoding='utf-8') as f:
+                self.assertEqual([json.loads(line)['text']
+                                 for line in f], ['second run'])
+
+    def test_events_before_a_discard_are_not_written(self):
+        self.assertEqual(self.written(self.event(
+            'info', text='early'), discard=True), [])
 
 
 class TestPlural(unittest.TestCase):

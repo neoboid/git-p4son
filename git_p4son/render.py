@@ -1,9 +1,12 @@
-"""The sinks that render the event stream: the terminal as flat text or an indented tree, and JSON lines."""
+"""The sinks that render the event stream: the terminal as flat text or an indented tree, JSON lines, a log file."""
 
+import contextlib
 import json
+import os
 import shutil
 import sys
 import threading
+from datetime import datetime
 from typing import Any, Protocol, TextIO
 
 from .events import Event
@@ -413,3 +416,74 @@ class JsonLinesRenderer:
 
     def close_command_line(self) -> None:
         pass
+
+
+# Log files kept in a workspace's log folder; older ones are deleted when a run starts.
+_KEPT_LOGS = 50
+# Events kept for a log file not yet open, until the run opens or discards it.
+_MAX_PENDING = 10000
+# Lines of a command's output, or of what it was sent, a log file keeps.
+_KEPT_LINES = 500
+
+
+def _kept(text: str | list[str] | bytes) -> list[str] | dict[str, int]:
+    if isinstance(text, bytes):
+        return {'bytes': len(text)}
+    lines = text.splitlines() if isinstance(text, str) else text
+    return lines[-_KEPT_LINES:]
+
+
+class FileLog:
+    """Writes every event, quiet ones and the end of each command's output included, as JSON lines to a file."""
+
+    def __init__(self) -> None:
+        # None once the run opened or discarded the log file.
+        self._pending: list[Event] | None = []
+        self._file: TextIO | None = None
+
+    def handle(self, event: Event) -> None:
+        if self._file is not None:
+            self._write(event)
+            # Before a command runs or once a step ends, so a kill loses no more than the step's last lines.
+            if event.kind in ('command', 'job_end'):
+                self._file.flush()
+        elif self._pending is not None and len(self._pending) < _MAX_PENDING:
+            self._pending.append(event)
+
+    def _write(self, event: Event) -> None:
+        assert self._file is not None
+        record = {**_record(event), 'quiet': event.quiet}
+        for key in ('stdout', 'stderr', 'text') if event.kind in ('command_end', 'stdin') else ():
+            if key in record:
+                record[key] = _kept(record[key])
+        self._file.write(json.dumps(record, default=str) + '\n')
+
+    def discard(self) -> None:
+        """Drop the events kept for a log file this run won't open."""
+        self._pending = None
+
+    def open(self, folder: str, command: str) -> None:
+        """Start writing to a new file in folder, with the events so far, deleting the oldest past the ones kept."""
+        if self._file is not None:
+            return
+        os.makedirs(folder, exist_ok=True)
+        stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+        path = os.path.join(folder, f'{stamp}-{os.getpid()}-{command}.jsonl')
+        self._file = open(path, 'w', encoding='utf-8')
+        for event in self._pending or []:
+            self._write(event)
+        self._file.flush()
+        self._pending = None
+        logs = sorted(name for name in os.listdir(
+            folder) if name.endswith('.jsonl'))
+        for name in logs[:-_KEPT_LOGS]:
+            # Another run may hold one open, on Windows.
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(folder, name))
+
+    def close(self) -> None:
+        """End the run's log file, keeping events again for the next run's."""
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+        self._pending = []

@@ -1,7 +1,7 @@
 """Structured output: all user-facing output goes through the `log` singleton, but for a command's result.
 
 Each call becomes an event in the tree of jobs (events.py), which the sinks render (render.py): the terminal, as text,
-a tree or JSON lines. A result, such as `alias show`'s changelist or `list-changes`' list, is
+a tree or JSON lines, and the log file. A result, such as `alias show`'s changelist or `list-changes`' list, is
 printed directly, so `log.quiet` leaves it."""
 
 import contextlib
@@ -12,7 +12,7 @@ from typing import Any, Literal, get_args
 
 from .events import Tree
 from .questions import Question
-from .render import Color, Frontend, JsonLinesRenderer, TerminalRenderer, truncate_to_terminal_width
+from .render import Color, FileLog, Frontend, JsonLinesRenderer, TerminalRenderer, truncate_to_terminal_width
 
 __all__ = ['Color', 'Log', 'log', 'plural']
 
@@ -20,9 +20,6 @@ _truncate_to_terminal_width = truncate_to_terminal_width
 
 OutputMode = Literal['text', 'tree', 'json']
 OUTPUT_MODES: tuple[OutputMode, ...] = get_args(OutputMode)
-
-# Lines of a command's captured output an event keeps.
-_KEPT_OUTPUT_LINES = 500
 
 
 def plural(count: int, noun: str, plural_noun: str | None = None) -> str:
@@ -32,21 +29,15 @@ def plural(count: int, noun: str, plural_noun: str | None = None) -> str:
     return f'{count} {plural_noun or noun + "s"}'
 
 
-def _kept(output: str | list[str] | bytes) -> list[str] | dict[str, int]:
-    if isinstance(output, bytes):
-        return {'bytes': len(output)}
-    lines = output.splitlines() if isinstance(output, str) else output
-    return lines[-_KEPT_OUTPUT_LINES:]
-
-
 class Log:
-    """The calls that turn into events, and the terminal they go to."""
+    """The calls that turn into events, and the terminal and log file they go to."""
 
     def __init__(self) -> None:
         # Silences stdout, which shell completion reserves for candidates.
         self.quiet_mode: bool = False
         self.terminal: Frontend = TerminalRenderer()
-        self.tree = Tree([self.terminal])
+        self.file_log = FileLog()
+        self.tree = Tree([self.terminal, self.file_log])
 
     @property
     def verbose_mode(self) -> bool:
@@ -101,9 +92,9 @@ class Log:
 
     def command_result(self, returncode: int | None, stdout: str | list[str] | bytes, stderr: str | list[str] | bytes,
                        elapsed: timedelta | None = None) -> None:
-        """Log what a command returned and printed, for the frontends that read it; the terminal shows none of it."""
-        self.tree.emit('command_end', self.quiet_mode, returncode=returncode, stdout=_kept(stdout),
-                       stderr=_kept(stderr), elapsed=None if elapsed is None else elapsed.total_seconds())
+        """Log what a command returned and printed, for the log file; the terminal shows none of it."""
+        self.tree.emit('command_end', self.quiet_mode, returncode=returncode, stdout=stdout, stderr=stderr,
+                       elapsed=None if elapsed is None else elapsed.total_seconds())
 
     def end_command(self) -> None:
         """Finish the command line (print newline)."""

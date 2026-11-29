@@ -26,6 +26,19 @@ USER = 'dev'
 INIT_QUESTIONS = ('depot_root', 'writable',
                   'split_users', 'colocate', 'jj_alias')
 _SYNC_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@(\d+)$')
+# A p4 that runs the real one, except that the first plain p4 sync stops after AFTER files and fails silently, as a
+# p4 killed partway would. Its marker file makes it pass everything through from then on.
+_INTERRUPTING_P4 = '''#!{python}
+import os, subprocess, sys
+args = sys.argv[1:]
+at = args.index('sync') if 'sync' in args else -1
+plain = at >= 0 and '-x' not in args and not any(arg.startswith('-') for arg in args[at + 1:])
+if not plain or os.path.exists({marker!r}):
+    os.execv({real!r}, [{real!r}, *args])
+open({marker!r}, 'w').close()
+subprocess.run([{real!r}, *args[:at + 1], '-m', '{after}', *args[at + 1:]])
+sys.exit(1)
+'''
 
 
 @dataclass
@@ -219,6 +232,18 @@ class Workspace:
     def jj(self, *args: str) -> Run:
         return self.run('jj', *args)
 
+    def interrupt_next_p4_sync(self, after: int) -> None:
+        """Make the next plain p4 sync, not a preview or a file list, sync only after files and then fail."""
+        shim_dir = self.scratch / 'interrupting-p4'
+        shim_dir.mkdir()
+        real = shutil.which('p4', path=self.env['PATH'])
+        assert real, 'p4 is not on PATH'
+        shim = shim_dir / 'p4'
+        shim.write_text(_INTERRUPTING_P4.format(python=sys.executable, real=real, after=after,
+                                                marker=str(shim_dir / 'interrupted')), encoding='utf-8')
+        shim.chmod(0o755)
+        self.env['PATH'] = os.pathsep.join([str(shim_dir), self.env['PATH']])
+
     def init(self, **answers: str) -> Run:
         """Run git p4son init, answering the INIT_QUESTIONS named and taking the default for the rest."""
         unknown = set(answers) - set(INIT_QUESTIONS)
@@ -297,6 +322,14 @@ class Workspace:
     def last_synced(self) -> int:
         """The changelist of the newest sync commit."""
         return self.sync_commits()[0]
+
+    def changed(self) -> list[str]:
+        """The paths with uncommitted changes, in git's index and tree or jj's working change, sorted."""
+        if self.backend == 'jj':
+            return sorted(self.jj('diff', '--name-only').stdout.splitlines())
+        status = self.git('status', '--porcelain',
+                          '--untracked-files=all').stdout
+        return sorted(line[3:] for line in status.splitlines())
 
     def assert_clean(self) -> None:
         """Fail unless git, and with jj its working change, holds no changes."""

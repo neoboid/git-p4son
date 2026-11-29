@@ -244,7 +244,7 @@ class SyncTestCase(P4RepoTestCase):
 
     def listed_under(self, out, heading):
         """The lines logged under heading, up to the next heading."""
-        return out.split(heading, 1)[1].split('\n# ', 1)[0].splitlines()
+        return [line.strip() for line in out.split(heading, 1)[1].split('\n# ', 1)[0].splitlines()]
 
     def hook_log(self):
         """A file outside the workspace for hooks to append to, and a reader for it."""
@@ -405,10 +405,13 @@ class TestSyncLocalChanges(SyncTestCase):
         self.edit('a.txt', 'local\na1\n')
         self.commit('local change')
         self.p4.submit(101, {'a.txt': 'a1\nupstream\n'})
-        out = self.sync()
+        out = self.p4son('sync')
         self.assertEqual(self.read('a.txt'), 'local\na1\nupstream\n')
         self.assertEqual(self.git('show', 'HEAD:a.txt'), 'a1\nupstream')
-        self.assertIn('1 file merged successfully', out)
+        self.assertIn('1 file merged successfully:\n  a.txt\n', out)
+        report = out.split(' p4son sync done')[1]
+        self.assertIn(
+            '[warn] Merging local changes: Manually review changes and commit when ready', report)
 
     def test_last_synced_resyncs_without_committing(self):
         self.p4.have = 0
@@ -908,7 +911,7 @@ class TestSyncPutsRight(SyncTestCase):
         self.assertNotIn('changed since the interrupted sync', out)
         merged = self.listed_under(
             out, 'Merging the changes made while the sync was interrupted')
-        self.assertIn('[warn] 1 file merged with conflicts', merged)
+        self.assertIn('1 file merged with conflicts:', merged)
         self.assertEqual(merged.count('b.txt'), 1)
         self.assertIn('<<<<<<<', self.read('b.txt'))
 

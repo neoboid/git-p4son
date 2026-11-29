@@ -12,6 +12,6 @@ if [ -n "$output" ]; then
     echo "autopep8 found formatting issues in staged files:"
     echo "$output"
     echo ""
-    echo "Run: autopep8 -i -r git_p4son/ tests/"
+    echo "Run: autopep8 -i -r git_p4son/ tests/ integration/"
     exit 1
 fi

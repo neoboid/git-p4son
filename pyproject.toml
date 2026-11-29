@@ -38,8 +38,12 @@ Repository = "https://github.com/neoboid/git-p4son"
 Issues = "https://github.com/neoboid/git-p4son/issues"
 Changelog = "https://github.com/neoboid/git-p4son/blob/main/CHANGELOG.md"
 
+[tool.pytest.ini_options]
+# The integration tests run only when asked for: python -m pytest integration.
+testpaths = ["tests"]
+
 [tool.mypy]
-files = ["git_p4son", "tests"]
+files = ["git_p4son", "tests", "integration"]
 # The oldest supported Python, so newer syntax is flagged.
 python_version = "3.11"
 strict = true

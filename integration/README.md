@@ -46,9 +46,12 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   Next steps, and syncs `change`, as the README's setup does. A scenario about `init` itself does those steps on its
   own, answering with `init(colocate='yes', ...)`: each answer is named, and the rest take their defaults.
 - `p4son(...)` runs `git p4son` or `jj p4son`. `git(...)`, `jj(...)` and `p4(...)` run those in the workspace.
-- `files()`, `depot_files(change)`, `have()`, `sync_commits()`, `last_synced()` and `assert_clean()` read the
-  outcome the same way on both backends. Compare files against the depot, and spell out contents only where they
-  are the point.
+- `files()`, `depot_files(change)`, `have()`, `sync_commits()`, `last_synced()`, `changed()` and `assert_clean()`
+  read the outcome the same way on both backends. Compare files against the depot, and spell out contents only where
+  they are the point.
+- `interrupt_next_p4_sync(after=N)` puts a stand-in `p4` ahead of the real one: the next plain `p4 sync` syncs only
+  N files and fails, as a sync killed partway would, and every other command, and every later sync, goes through.
+  It is a Python script, so it works on macOS and Linux only for now.
 
 A failing scenario's report gives its directory, which pytest keeps for the last three runs, and every command it
 ran, with its output.

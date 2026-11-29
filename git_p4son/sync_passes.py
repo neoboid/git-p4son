@@ -387,20 +387,6 @@ def _head(workspace_dir: str) -> Result[str]:
     return ok(head, head)
 
 
-@dataclass(frozen=True)
-class OnSyncBranch:
-    """How sync, cherry-pick and a resume run on the sync branch, in the current workspace."""
-    rebase: bool = True
-
-    @property
-    def workspace_dir(self) -> str:
-        return workspace().dir
-
-    @property
-    def backend(self) -> Backend:
-        return workspace().backend
-
-
 def _run_post_sync_hooks(synced: int | None, last_synced: int | None, depot_root: str, workspace_dir: str,
                          backend: str) -> int:
     """Run the post-sync hooks of a sync that ended at synced; the exit code, 1 if a Ctrl-C or an error stopped them."""
@@ -413,23 +399,23 @@ def _run_post_sync_hooks(synced: int | None, last_synced: int | None, depot_root
     return 1 if stopped else 0
 
 
-def finish_on_branch(on: OnSyncBranch, depot_root: str, last_synced: int | None,
+def finish_on_branch(rebase: bool, depot_root: str, last_synced: int | None,
                      run: Callable[[], SyncState]) -> int:
     """Run run, then the post-sync hooks with the state it gives, and return; the command's exit code.
 
     A failure in run leaves the sync on the sync branch, which git p4son sync finishes once there is sync progress."""
-    backend = on.backend
+    workspace_dir, backend = workspace().dir, workspace().backend
     try:
         state = run()
         exit_code = _run_post_sync_hooks(
-            state.latest, last_synced, depot_root, on.workspace_dir, backend.words.tool)
+            state.latest, last_synced, depot_root, workspace_dir, backend.words.tool)
     except BaseException as error:
         advice = backend.fail_sync(
-            os.path.exists(progress_path(on.workspace_dir)))
+            os.path.exists(progress_path(workspace_dir)))
         if advice:
             error.add_note(advice)
         raise
-    backend.finish_sync(str(state), on.rebase)
+    backend.finish_sync(str(state), rebase)
     return exit_code
 
 
@@ -440,22 +426,22 @@ def sync_result(code: int, message: str) -> Result[int]:
     return ok(message, code)
 
 
-def sync_on_branch(on: OnSyncBranch, depot_root: str, last_synced: int | None, run: Callable[[], SyncState],
+def sync_on_branch(rebase: bool, depot_root: str, last_synced: int | None, run: Callable[[], SyncState],
                    before_run: Callable[[], None] | None = None) -> int:
     """Check out the sync branch, once the caller ran the preflight and the p4 opened check, run the pre-sync hooks and
     before_run, then run, run the post-sync hooks with the state run gives, and return; the command's exit code.
 
     last_synced, the last synced changelist, is for the hooks. A Ctrl-C or an error in the post-sync hooks stops
     them, not the return, as the sync has finished by then, and gives exit code 1."""
-    backend = on.backend
+    backend = workspace().backend
     backend.start_sync()
     try:
         run_pre_sync_hooks(last_synced, depot_root,
-                           on.workspace_dir, backend.words.tool)
+                           workspace().dir, backend.words.tool)
         if before_run is not None:
             # Before the costly split queries, the checks and hooks have run.
             before_run()
     except BaseException:
         backend.abandon_sync()
         raise
-    return finish_on_branch(on, depot_root, last_synced, run)
+    return finish_on_branch(rebase, depot_root, last_synced, run)

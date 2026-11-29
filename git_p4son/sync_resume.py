@@ -29,7 +29,7 @@ from .writable import is_user_writable, is_writable_mode, make_read_only, make_w
 from .perforce import ClobberMode, p4_off_have, p4_print_start, p4_sync_pending, p4_sync_to_have, is_p4_temp_file
 from .sync_passes import (
     catch_up_passes, check_p4_workspace_clean, end_sync, find_files_changed_outside_syncs, find_sync_state,
-    finish_on_branch, OnSyncBranch, run_passes, run_pre_sync_hooks, stage_again, sync_settings, SyncContext, SyncPass,
+    finish_on_branch, run_passes, run_pre_sync_hooks, stage_again, sync_settings, SyncContext, SyncPass,
     SyncSettings,
 )
 
@@ -661,4 +661,4 @@ def resume_interrupted_sync(progress: SyncProgress, plan_options: Sequence[str] 
             run_job('The commits unwound, now changes to review', review)
         return find_sync_state(workspace_dir, 'HEAD')
 
-    return finish_on_branch(OnSyncBranch(rebase), depot_root, last_synced, run), did
+    return finish_on_branch(rebase, depot_root, last_synced, run), did

@@ -145,7 +145,7 @@ class TestCherryPick(CherryPickTestCase):
         out = self.cherry_pick('102', '103', '--dry-run')
         self.assertEqual(self.p4.synced(), [])
         self.assertEqual(self.subjects(), [])
-        self.assertIn('# Cherry-pick sequence\n[ok] 102 103\n', out)
+        self.assertIn('[ok] Would cherry-pick CL 102 103\n', out)
 
 
 class TestCherryPickBeforeAnEarlierOne(CherryPickTestCase):

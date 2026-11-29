@@ -165,7 +165,7 @@ Examples:
     parser.add_argument(
         '-v', '--verbose',
         action='store_true',
-        help='Show verbose output (commands, elapsed times, raw subprocess output)'
+        help='Also show the input sent to a command, such as the file list given to p4'
     )
     parser.add_argument(
         '--backend', choices=BACKENDS, dest='backend_choice',

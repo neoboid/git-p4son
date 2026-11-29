@@ -197,7 +197,7 @@ instead, or `git p4son -- --help` to force it through.
 Alternatively, call the executable directly: `git-p4son --help`.
 
 **Global options:**
-- `-v, --verbose`: Show verbose output (commands, elapsed times, raw subprocess output)
+- `-v, --verbose`: Also show the input git-p4son sends to a command, such as the file list it gives p4
 - `--version`: Show program version
 
 **One command at a time:** git-p4son runs one command at a time in a workspace. A second one, started while another

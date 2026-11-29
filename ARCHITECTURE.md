@@ -2,6 +2,11 @@
 
 The module-by-module map of `git_p4son/`. `CLAUDE.md` covers `cli.py` and the rules every change follows.
 
+Each command runs as a tree of jobs (`jobs.py`): a job is a step with a title and a result, and its output goes out as
+events that the frontends render (see [Output and jobs](#output-and-jobs)). A command's handler builds its job from
+the parsed arguments, often a `Job` dataclass of typed options with a `from_args`, such as `SyncJob`, `NewJob`,
+`UpdateJob`, `CherryPickJob` and `InitJob`, so the jobs never read `argparse` themselves.
+
 ## Settings
 
 git-p4son is configured in `.git-p4son/config.toml`, not by environment variables. A setting that lasts is a key there,
@@ -17,28 +22,29 @@ pytest option, such as `--require`, in `tests/conftest.py`.
 - **`sync.py`** - The `sync` command: syncs the git repo with Perforce, one git commit per changelist, onto the sync
   branch from any branch. `_plan_sync` resolves the arguments (one or more strictly increasing CL numbers or sync
   targets, `last-synced`, or a trailing `head`; none means `[sync] default-target`, else the latest) into a `_SyncPlan`,
-  reading the last sync from the sync branch the backend's `prepare_sync` chose, or None when already synced.
-  `sync_command` hands the split queries to `sync_passes.sync_on_branch` as `before_run`, so they run after its checks
-  and the pre-sync hooks, and fail before any sync. It then runs a catch-up pass to the last synced CL and syncs and
-  commits each target (`sync_passes.run_sync_passes`), on the sync branch (`sync_passes.sync_on_branch`). With sync
-  progress on disk, it resumes the interrupted sync instead of planning (`sync_resume.resume_interrupted_sync`).
-  Changelist arguments are never aliases: aliases name pending CLs, which Perforce renumbers on submit. When moving
-  forward, `build_sync_targets` also syncs the CL before each split user's submit, so each of their changelists gets a
-  commit of its own; `_split_targets` finds their CLs per user, then checks them all against the depot root in one
-  batched `-m2` query. `-u` adds users for one run and `--no-split` ignores the configured ones.
+  reading the last sync from the sync branch the backend's `prepare_sync` chose, or None when already synced. `SyncJob`,
+  the command's job, holds its options; it hands the split queries to `sync_passes.sync_on_branch` as `before_run`, so
+  they run after its checks and the pre-sync hooks, and fail before any sync. It then runs a catch-up pass to the last
+  synced CL and syncs and commits each target (`sync_passes.run_sync_passes`), on the sync branch
+  (`sync_passes.sync_on_branch`). With sync progress on disk, it resumes the interrupted sync instead of planning
+  (`sync_resume.resume_interrupted_sync`). Changelist arguments are never aliases: aliases name pending CLs, which
+  Perforce renumbers on submit. When moving forward, `build_sync_targets` also syncs the CL before each split user's
+  submit, so each of their changelists gets a commit of its own; `_split_targets` finds their CLs per user, then checks
+  them all against the depot root in one batched `-m2` query. `-u` adds users for one run and `--no-split` ignores the
+  configured ones.
 
 - **`sync_passes.py`** - A sync's passes and its end, which `sync`, its resume and `cherry-pick` share. `sync` and
   `cherry-pick`, dry runs included, run `sync_preflight`, the checks that need no Perforce server, before their first p4
   command: it refuses to start while a blocking process runs (unless `--ignore-blocking-processes`) or while the
   workspace is dirty. Once they have planned, `check_p4_workspace_clean` refuses while the Perforce workspace has opened
-  files the sync branch tracks. `sync_on_branch` then runs the sync on the sync branch, given an `OnSyncBranch` (the
-  parsers add its options with `_add_sync_branch_args`): the checkout, the pre-sync hooks, the run, and
-  `finish_on_branch`, which runs the post-sync hooks, where a Ctrl-C or an error stops the hooks and not the return
-  (`_run_post_sync_hooks`), with exit code 1, and passes the sync branch's `SyncState` to `finish_sync` as text.
-  `finish_sync` returns to where sync started, unless changes are left in the work tree, as merged-back local changes;
-  after a failure partway, sync stays on the sync branch, and says to run `git p4son sync` to finish or `--abort` to
-  give up (`fail_sync`, resumable while the sync progress exists). `run_sync_passes` syncs a list of catch-up
-  `SyncPass`es (`catch_up_passes`) folded into the first target's commit, then commits each target, through
+  files the sync branch tracks. `sync_on_branch` then runs the sync on the sync branch, given an `OnSyncBranch`, the
+  options it takes, which the parsers add with `_add_sync_branch_args`, and the workspace the jobs run in: the checkout,
+  the pre-sync hooks, the run, and `finish_on_branch`, which runs the post-sync hooks, where a Ctrl-C or an error stops
+  the hooks and not the return (`_run_post_sync_hooks`), with exit code 1, and passes the sync branch's `SyncState` to
+  `finish_sync` as text. `finish_sync` returns to where sync started, unless changes are left in the work tree, as
+  merged-back local changes; after a failure partway, sync stays on the sync branch, and says to run `git p4son sync` to
+  finish or `--abort` to give up (`fail_sync`, resumable while the sync progress exists). `run_sync_passes` syncs a list
+  of catch-up `SyncPass`es (`catch_up_passes`) folded into the first target's commit, then commits each target, through
   `run_passes`; a pass's `revision` is `@N`, or `@=N` with `exact`, which also picks the cherry-pick subject. `end_sync`
   then merges the local changes back once (`sync_merge.py`). `sync_settings` gives the depot root, the line endings and
   the clobber option, and `find_sync_state` the sync branch's `SyncState`. `sync` alone passes `record_progress` to
@@ -103,7 +109,7 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   abort of stale sync progress (`StaleSyncProgress`) only removes it, naming any changes it saved, which only the
   intersync ref keeps then, and one with no synced changelist to go back to, a first sync, refuses.
 
-- **`cherry_pick.py`** - The `cherry-pick` command, refused while an interrupted sync waits
+- **`cherry_pick.py`** - The `cherry-pick` command, `CherryPickJob`, refused while an interrupted sync waits
   (`check_no_interrupted_sync`): syncs only the files of submitted changelists (`p4 sync @=N`) onto the sync branch,
   through `sync_passes`' `sync_on_branch` and `run_sync_passes`. It refuses a changelist at or before the last synced
   one (`find_sync_state`), with no override, and one that isn't submitted (`describe_changelist`), and warns about one
@@ -122,11 +128,11 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   review tool first (`resolve_review_tool`) and shelves, recording the tool in the alias, Swarm included; Swarm gets a
   `#review` keyword, and any other tool runs after the shelve (`push_review`), before the record counts the commits.
   `--shelve` only shelves. A failure once the CL exists names the `update` that finishes it. Requires a clean git
-  workspace. `--per-commit` instead builds the changelist commit by commit through `run_per_commit`, running `new
-  <alias>` on the first commit and `update <alias>` on the others, both shelving with `--shelve` or `--review`, with
-  `shelf_delay` between them. Before shelving, `check_at_latest_revision` refuses files of the change that aren't at the
-  latest revision, unless `--ignore-out-of-date`; a per-commit run checks every commit once, and its steps
-  (`per_commit_step`) skip it.
+  workspace. `NewJob` holds the options. `--per-commit` instead builds the changelist commit by commit through a
+  `PerCommitJob`, running the `NewJob` itself on the first commit and an `UpdateJob` on the others (`NewJob.step`), both
+  shelving with `--shelve` or `--review`, with `shelf_delay` between them. Before shelving, `check_at_latest_revision`
+  refuses files of the change that aren't at the latest revision, unless `--ignore-out-of-date`; a per-commit run checks
+  every commit once, and its steps (`per_commit_step`) skip it.
 
 - **`update.py`** - Updates an existing changelist, named by number or alias, once `check_own_pending` accepts it (once
   per `--per-commit` run, not in its steps). With a record (`find_record`), it folds in the commits after the included
@@ -136,10 +142,11 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   count. It opens files from the record's base commit, where the branch leaves the depot: a diff from the last included
   commit would replay earlier updates' renames and deletes against what p4 has opened. `plan_update` refuses `-b` unless
   it replaces a base that no longer resolves. A shelving update first runs `check_at_latest_revision` over the files
-  since there and the files opened in the CL, unless `--ignore-out-of-date` or a step. `--per-commit` instead updates
-  once per commit after the included ones through `run_per_commit`, with `shelf_delay` between shelving steps, each step
-  without `-b`, so it opens files from the record's base commit too. Requires a clean git workspace unless `--no-edit`
-  is given.
+  since there and the files opened in the CL, unless `--ignore-out-of-date` or a step. `UpdateJob` holds the options,
+  `PlanJob` plans and `CatchUpJob` inserts the catch-up commit. `--per-commit` instead updates once per commit after the
+  included ones through a `PerCommitJob` of `UpdateJob`s (`UpdateJob.step`), with `shelf_delay` between shelving steps,
+  each step without `-b`, so it opens files from the record's base commit too. Requires a clean git workspace unless
+  `--no-edit` is given.
 
 - **`included.py`** - The commits a changelist includes: `new_record` for `new`, and `plan_update`, which checks the
   included commits' identities (`Backend.commit_identities`), finds dropped ones, and works out where `update` starts
@@ -150,9 +157,9 @@ pytest option, such as `--require`, in `tests/conftest.py`.
 
 - **`review`** - Has no module: its parser runs `new_command` as `new --review --per-commit`.
 
-- **`list_changes.py`** - The `list-changes` command: prints the numbered commit subjects since a base branch.
-  `--porcelain` sets the parser's `quiet`, as `alias show` does, so `run_command` runs it under `log.quiet` and only
-  the list, printed directly, reaches stdout.
+- **`list_changes.py`** - The `list-changes` command: prints the numbered commit subjects since a base branch, the
+  command's result, printed directly from its job. `--porcelain` sets the parser's `quiet`, as `alias show` does, so
+  `run_command` runs it under `log.quiet` and only the list reaches stdout.
 
 - **`alias.py`** - The `alias` actions (`list`, `show`, `new`, `rename`, `delete`, `clean`), each an `alias_*_command`
   built on `changelist_store.py`. `new` refuses a CL `update` can't edit through `lib.check_own_pending`. `rename` takes
@@ -160,12 +167,15 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   old name, the suggested one as the new. `clean` deletes the aliases whose changelist `is_changelist_gone` finds
   submitted or missing, or whose file holds no changelist (`unreadable_aliases`), after giving the aliases an older
   version saved in another case or under a now reserved name a free lowercase one (`lowercase_aliases`,
-  `migrate_changelist_aliases`); it and `delete --all` go on past an alias that fails to delete, then raise
-  `CommandError` with the count. `clean --porcelain` sets `quiet`, as `list-changes --porcelain` does, and prints one
-  line per alias directly.
+  `migrate_changelist_aliases`), a job per alias; it and `delete --all` go on past an alias that fails to delete, then
+  raise `CommandError` with the count and what was done. `clean --porcelain` sets `quiet`, as
+  `list-changes --porcelain` does, and prints one line per alias directly.
 
-- **`init.py`** - The `init` command: checks it runs in a Perforce workspace, then asks for the depot root, writable
-  mode, split users, the Claude Code skill and, with jj 0.41 or newer, colocating jj and the `jj p4son` alias. It sets
+- **`init.py`** - The `init` command, `InitJob`: checks it runs in a Perforce workspace, then asks for the depot root,
+  writable mode, split users, the Claude Code skill and, with jj 0.41 or newer, colocating jj and the `jj p4son` alias,
+  each a `Question` with a key (`depot-root`, `writable-mode`, `split-self`, `claude-skill`, `jj-colocate`, `jj-alias`,
+  `sync-branch`) that `--answer KEY=VALUE` answers up front through `jobs.given_answers`. An unanswered question
+  keeps the setting or skips the offer; the depot root stops with a note naming its `--answer`. It sets
   up `.gitignore` (from `.p4ignore` if present), creates the git repo with a first commit, records `[sync] branch` (in a
   new repo the branch `HEAD` is on; in an existing one `main` first, then `HEAD`'s branch, then a menu), runs `jj git
   init --colocate` last if asked to in an existing repo (a new one lists it as a next step, after the user's first
@@ -220,13 +230,14 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   names `sync --abort` beside each way to finish an interrupted sync, and `StaleSyncProgress` is the stale refusal,
   which an abort catches.
 
-- **`per_commit.py`** - `run_per_commit` runs a git p4son command on each commit since a base branch, in-process, with
-  that commit checked out through the backend, for `new --per-commit` and `update --per-commit`. The steps skip
-  `run_command`, so its clean check runs once, before them. A step's arguments are parsed with the real parser just
-  before it runs, with the base resolved once to a SHA and given as `-b` to the steps `base_to` names. It returns to
-  where it started, also when a step fails, ends the error with the command that resumes after the last commit that
-  worked, and sleeps the delay its caller gives between steps. `base_name`, the base's name, goes to every step, as
-  the steps get the base as a commit.
+- **`per_commit.py`** - `PerCommitJob` runs a job on each commit since a base branch, with that commit checked out
+  through the backend, for `new --per-commit` and `update --per-commit`. Its `make_step` (`StepJob`) builds each
+  step's job from its number, the base and the message: the caller's own job with its options replaced, as a step,
+  so nothing is parsed again, and the steps skip `run_command`, whose clean check runs once, before them. The base is
+  resolved once to a SHA and given to the steps `base_to` names; the base's name goes to every step, as the steps get
+  the base as a commit. It returns to where it started, also when a step fails, adds a note to the error with the
+  command that resumes after the last commit that worked, `resume_hint`'s, and the steps done, and sleeps the delay
+  its caller gives between steps. A dry run lists the steps it would run.
 
 - **`processes.py`** - Blocking processes: reading the `[sync] blocking-processes` setting, listing running
   processes (`ps` or `tasklist`), and `check_no_blocking_processes`, which `sync_preflight` runs first.
@@ -241,7 +252,8 @@ pytest option, such as `--require`, in `tests/conftest.py`.
 - **`hooks_migration.py`** - The hook setup of earlier versions, kept apart to be deleted whole one day:
   `check_no_old_hooks` refuses a file in `.git-p4son/hooks/<hook>/` that no `[hooks]` command names, after printing the
   hook's `[hooks]` lines, its commands followed by one per such file with the interpreter it ran with (the script
-  runners on Windows, the file itself elsewhere). A file that never ran only gets a warning. Then it refuses the script
+  runners on Windows, the file itself elsewhere), as a job that starts only when there are old files. A file that
+  never ran is only listed, the step's warning when no file needs moving. Then it refuses the script
   runner settings, `[core.script-runners]` and `[hooks.extension-associations]`.
 
 - **`sync_targets.py`** - Sync targets: the commands under `[sync.targets]`, by name, that print a changelist
@@ -328,8 +340,8 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   p4son` on jj, else `git p4son`. Once the lock is released, it calls the backend's `after_lock`. `alias_for_branch`
   resolves the `branch` keyword: the alias recording the change, or the change `nearest_change` finds below it in its
   chain, else the suggested name, unless the command (`new_alias=True` on its parser) names a new one;
-  `resolve_branch_keyword` does so under a heading, for `run_command` and `alias rename`. `completion_backend` gives one
-  without the lock, and `workspace_lock` is `init`'s lock-only path. No command branches on jj outside the backend
+  `resolve_branch_keyword` does so as a job of its own, for `run_command` and `alias rename`. `completion_backend` gives
+  one without the lock, and `workspace_lock` is `init`'s lock-only path. No command branches on jj outside the backend
   modules and `jj.py`, apart from `init`'s offer to set jj up.
 
 - **`git_backend.py`** - `GitBackend`, the git adapter: `HEAD`, `HEAD~1` as the default base, a branch as the base by
@@ -440,8 +452,7 @@ pytest option, such as `--require`, in `tests/conftest.py`.
 ## Output and jobs
 
 Output is kept apart from the logic: a job says what happened as data, and the frontend, the terminal, decides how it
-looks. The flow is job -> `log` call -> event in the job tree -> each sink. Code not yet written as jobs logs legacy
-steps, `log.heading` and `log.success`, which the tree keeps as stand-ins for jobs.
+looks. The flow is job -> `log` call -> event in the job tree -> each sink.
 
 - **`jobs.py`** - Jobs. A job is anything callable that returns a `Result`, run by `run_job` under the current job: a
   function made one with `@job('Title {arg}')`, whose title fills in its arguments, a `Job` subclass, often a frozen
@@ -462,16 +473,14 @@ steps, `log.heading` and `log.success`, which the tree keeps as stand-ins for jo
   `status`, `info`, `error`, `item`, `file`, `output`, `stdin`, `elapsed`, `question` and `answer`, and `workspace`. It
   records each job's shape: a leaf runs commands, a composite starts jobs. A job that does both, or raises a new error
   for a failure a job it started reported, is a violation, an event the terminal leaves out, as a real run should not
-  stop over the shape of its output. `log.heading` opens a legacy step, the stand-in for a job, which the next step
-  closes, or `finish` at the end of the run; its shape isn't checked. `Tree.strict`, which `tests/__init__.py` sets for
-  every test run, raises it as `JobShapeError` instead.
+  stop over the shape of its output. `Tree.strict`, which `tests/__init__.py` sets for every test run, raises it as
+  `JobShapeError` instead.
 
 - **`log.py`** - The `log` singleton, through which all user-facing output goes, but for a command's result, such as
   `alias show`'s changelist or `list-changes`' list, which is printed directly, so `log.quiet` leaves it: warning and
   error lines, info lines, file changes, command lines with a spinner and their results, child process output and
-  elapsed times, each an event in the current job, and `heading` and `success`, the legacy step and its `[ok]`.
-  `log.quiet()` scopes quiet mode, which silences the terminal, to a block; the events are still sent, marked quiet.
-  `plural` formats counts.
+  elapsed times, each an event in the current job. `log.quiet()` scopes quiet mode, which silences the terminal, to a
+  block; the events are still sent, marked quiet. `plural` formats counts.
 
 - **`render.py`** - The sinks. `TerminalRenderer` draws the events flat, as git-p4son always has, a job that started
   others getting a second heading for its result, or as a tree indented by depth, with a spinner on an open command

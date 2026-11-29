@@ -146,9 +146,7 @@ def _origin(error: BaseException | None) -> int | None:
 
 def _mark(error: BaseException, node: events.Node) -> None:
     _set(error, '_p4son_failed_in', node.id)
-    # A step not yet a job counts too, as the output shows it as one.
-    stack = [*node.chain, *([node.open_legacy] if node.open_legacy else [])]
-    _set(error, '_p4son_stack', [(job.id, job.title) for job in stack])
+    _set(error, '_p4son_stack', [(job.id, job.title) for job in node.chain])
 
 
 def _set(error: BaseException, name: str, value: Any) -> None:
@@ -240,8 +238,8 @@ def workspace() -> Workspace:
 @contextlib.contextmanager
 def in_workspace(found: Workspace) -> Iterator[Workspace]:
     """Run the block's jobs against found, which the current job records for the log."""
-    log.tree.annotate('workspace', log.quiet_mode, dir=found.dir,
-                      backend=type(found.backend).__name__)
+    log.tree.emit('workspace', log.quiet_mode, dir=found.dir,
+                  backend=type(found.backend).__name__)
     token = _workspace.set(found)
     try:
         yield found

@@ -93,7 +93,7 @@ class TerminalRenderer:
         self._spinner_stop = threading.Event()
         self._spinner_line = ''
         self._spinner_final_line = ''
-        self._jobs: dict[int, tuple[str, bool, bool]] = {}
+        self._jobs: dict[int, tuple[str, bool]] = {}
         self._parents: set[int] = set()
         self._root: int | None = None
         self._root_title = ''
@@ -131,7 +131,7 @@ class TerminalRenderer:
         elif event.kind == 'status':
             if data['status'] == 'warn':
                 self._warnings.append(
-                    (self._jobs.get(event.job, ('', False, False))[0], data['text']))
+                    (self._jobs.get(event.job, ('', False))[0], data['text']))
             self._status(data['status'], data['text'], pad)
         elif event.kind == 'command':
             self._command(pad + f'> {data["line"]}', data['truncate'])
@@ -172,8 +172,8 @@ class TerminalRenderer:
         return prompt_choice(question.text, list(question.options), question.default, pad)
 
     def _job_start(self, event: Event, pad: str) -> None:
-        legacy, root = bool(event.data['legacy']), bool(event.data.get('root'))
-        self._jobs[event.job] = (event.data['title'], legacy, root)
+        root = bool(event.data.get('root'))
+        self._jobs[event.job] = (event.data['title'], root)
         if root:
             self._root, self._root_title = event.job, event.data['title']
             self._result, self._warnings, self._done, self._shown = None, [], [], {}
@@ -183,7 +183,7 @@ class TerminalRenderer:
             self._heading(event.data['title'], pad, event.depth)
 
     def _job_end(self, event: Event, pad: str) -> None:
-        title, legacy, root = self._jobs.pop(event.job, ('', True, False))
+        title, root = self._jobs.pop(event.job, ('', False))
         status, message = event.data['status'], event.data['message']
         reported = [*self._shown.get(event.job, []),
                     *event.data.get('report', [])]
@@ -197,7 +197,7 @@ class TerminalRenderer:
                 self._heading(f'{title} failed', pad, event.depth)
             self._items(event.data.get('items', []), pad, sys.stdout)
             print(f'{pad}{_color_status("failed", Color.ERROR, sys.stdout)} {first}')
-        if legacy or status not in _STATUS_COLORS:
+        if status not in _STATUS_COLORS:
             return
         if root:
             self._success_report(title, status, message)

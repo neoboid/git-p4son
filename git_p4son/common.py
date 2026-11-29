@@ -186,6 +186,7 @@ def run(command: list[str], cwd: str = '.', dry_run: bool = False,
         raise
 
     log.stop_spinner()
+    log.command_result(result.returncode, result.stdout, result.stderr)
 
     if fail_on_returncode and result.returncode != 0:
         if text:
@@ -287,6 +288,7 @@ def run_output_start(command: list[str], size: int, cwd: str = '.', input: str |
         process.stdout.close()
         stderr = process.stderr.read()
         process.wait()
+    log.command_result(process.returncode, output or b'', stderr)
     return RunResult(0 if ended else process.returncode, output or b'', stderr)
 
 
@@ -305,7 +307,9 @@ def run_interactive(command: list[str], cwd: str = '.', env: dict[str, str] | No
     start = time.monotonic()
     returncode = subprocess.run(
         command, cwd=cwd, env=_command_env(cwd, env)).returncode
-    return RunResult(returncode, [], [], elapsed=timedelta(seconds=time.monotonic() - start))
+    elapsed = timedelta(seconds=time.monotonic() - start)
+    log.command_result(returncode, [], [], elapsed)
+    return RunResult(returncode, [], [], elapsed=elapsed)
 
 
 def run_for_output(command: list[str], cwd: str) -> RunResult[list[str]]:
@@ -313,6 +317,7 @@ def run_for_output(command: list[str], cwd: str) -> RunResult[list[str]]:
     _show_command(command)
     result = subprocess.run(command, cwd=cwd, env=_command_env(cwd, None), stdout=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace')
+    log.command_result(result.returncode, result.stdout.splitlines(), [])
     return RunResult(result.returncode, result.stdout.splitlines(), [])
 
 
@@ -386,6 +391,7 @@ def run_with_stream_output(command: list[str],
     log.stop_spinner()
 
     elapsed = timedelta(seconds=time.monotonic() - start)
+    log.command_result(returncode, stdout_lines, stderr_lines, elapsed)
 
     if returncode != 0:
         raise RunError(

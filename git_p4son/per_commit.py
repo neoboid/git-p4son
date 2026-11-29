@@ -105,10 +105,9 @@ def run_per_commit(first: list[str], rest: list[str] | None, base_branch: str, w
     resume_after = base
     with contextlib.ExitStack() as stack:
         for number, ((commit, _), step, (name, label)) in enumerate(zip(commits, steps, names), 1):
-            log.heading(_title(name, label))
             if number == 1:
-                # Entered here, so finding where to return reads as part of the first checkout.
                 checkout = stack.enter_context(backend.checkouts())
+            log.heading(_title(name, label))
             checkout(commit)
             log.success(f'Checked out, running {command()} {shlex.join(step)}')
             step_message = message if number == 1 else None

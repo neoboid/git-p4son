@@ -25,19 +25,20 @@ if TYPE_CHECKING:
     from .backend import Backend
 
 T = TypeVar('T')
+T_co = TypeVar('T_co', covariant=True)
 P = ParamSpec('P')
 Status = Literal['ok', 'warn']
 
 
 @dataclass(frozen=True)
-class Result(Generic[T]):
+class Result(Generic[T_co]):
     """How a job ended: its status line, the value it hands its caller, and data for the frontends that read it.
 
     report items are shown where the job ends, before its status line, and in the run's report; report() shows one at
     once."""
     status: Status
     message: str
-    value: T
+    value: T_co
     data: dict[str, Any] = field(default_factory=dict)
     report: Sequence[Item] = ()
 

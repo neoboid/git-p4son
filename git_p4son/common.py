@@ -98,22 +98,22 @@ class RunError(CommandError):
 
 
 @contextlib.contextmanager
-def restoring(restore: Callable[[], None], report: Callable[['RunError'], None]) -> Iterator[None]:
-    """Run restore after the body, handing a RunError from it to report, which logs it.
+def restoring(restore: Callable[[], None], advice: Callable[['RunError'], str]) -> Iterator[None]:
+    """Run restore after the body; a RunError from it adds advice's text as a note to the exception that propagates.
 
     The body's exception propagates; after a body that succeeded, the RunError does."""
     try:
         yield
-    except BaseException:
+    except BaseException as failure:
         try:
             restore()
         except RunError as error:
-            report(error)
+            failure.add_note(advice(error))
         raise
     try:
         restore()
     except RunError as error:
-        report(error)
+        error.add_note(advice(error))
         raise
 
 

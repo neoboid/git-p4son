@@ -278,8 +278,9 @@ class TerminalRenderer:
             print(f'{pad}{line}', file=err)
         if report['advice']:
             print('Next:', file=err)
-            for line in report['advice']:
-                print(f'  {line}', file=err)
+            for note in report['advice']:
+                for line in note.splitlines():
+                    print(f'  {line}', file=err)
 
     def _heading(self, text: str, pad: str, depth: int) -> None:
         # A tree separates only the steps of the command itself, as its indent shows the rest.

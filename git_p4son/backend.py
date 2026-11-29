@@ -5,10 +5,10 @@ import os
 from collections.abc import Callable, Iterator
 from typing import ContextManager, Protocol
 
-from . import CONFIG_DIR, jj
+from . import jj
 from .common import CommandError
 from .changelist_store import aliases_by_change
-from .config import get_choice
+from .config import get_choice, is_set_up
 from .git_backend import GitBackend
 from .jj_backend import JjBackend
 from .lock import command_lock
@@ -212,6 +212,5 @@ def workspace_lock(workspace_dir: str) -> Iterator[None]:
     """Hold the workspace's lock for init: jj's in a jj workspace, so jj does not snapshot halfway through, else
     git-p4son's own once the workspace has its config directory."""
     # Before that no command can be running in it, and an init that stops early leaves no directory behind.
-    set_up = os.path.isdir(os.path.join(workspace_dir, CONFIG_DIR))
-    with _own_lock(workspace_dir) if set_up else contextlib.nullcontext(), jj.operation(workspace_dir, lock_only=True):
+    with _own_lock(workspace_dir) if is_set_up(workspace_dir) else contextlib.nullcontext(), jj.operation(workspace_dir, lock_only=True):
         yield

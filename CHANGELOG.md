@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `--output tree` shows the steps nested, `--output json` writes JSON lines for agents; `core.output` sets the default
+- Each run writes its steps and commands to a log file in `.git-p4son/logs`, unless `core.log` is false
 - `init --answer KEY=VALUE` answers its questions up front, for scripts and agents
 - A run ends with a report of its result and warnings, and a failure is reported once, with the step it stopped at
 

@@ -74,15 +74,16 @@ checks, which mypy narrows on; it does not narrow on `os.name`.
 `set_defaults(func=...)` (and `needs_workspace=False` for commands that run outside a repo). `main` sets the output mode
 (`--output`, else `core.output`), and `run_command` runs the command as the root job, `git p4son <command>`, whose
 result is the exit code. In it, much of it as jobs of their own, it does the shared setup before calling `args.func`:
-finding the workspace, running the rest in the workspace context (`jobs.in_workspace`), checking no interrupted sync
-waits to be finished (`check_no_interrupted_sync`) and the change contains the sync branch's tip when the parser's
-`needs_clean` says so (the backend's `check_on_sync_tip`), resolving the `branch` keyword to an alias, reading `-F`
-message files, taking `new`'s and `review`'s base from the backend's `implicit_base` when `-b` is left out (their
-parsers set `implicit_base`) and checking it contains the sync branch's tip and is below the change (`check_base`, which
-`update` calls itself for the base its alias records), deriving a message from HEAD, checking the workspace is clean
-once when the parser's `needs_clean` says so (`check_clean_workspace`), and ending a dry run with "Dry run, nothing
-changed". The root job reports a failure, and `main` turns it into an exit code, reporting only one raised before the
-root job started. `cli.py` also holds `completion_command` and sends `complete` to `complete.py` before argparse runs.
+finding the workspace, opening the run's log file in `.git-p4son/logs`, running the rest in the workspace context
+(`jobs.in_workspace`), checking no interrupted sync waits to be finished (`check_no_interrupted_sync`) and the change
+contains the sync branch's tip when the parser's `needs_clean` says so (the backend's `check_on_sync_tip`), resolving
+the `branch` keyword to an alias, reading `-F` message files, taking `new`'s and `review`'s base from the backend's
+`implicit_base` when `-b` is left out (their parsers set `implicit_base`) and checking it contains the sync branch's tip
+and is below the change (`check_base`, which `update` calls itself for the base its alias records), deriving a message
+from HEAD, checking the workspace is clean once when the parser's `needs_clean` says so (`check_clean_workspace`), and
+ending a dry run with "Dry run, nothing changed". The root job reports a failure, and `main` turns it into an exit code,
+reporting only one raised before the root job started. `cli.py` also holds `completion_command` and sends `complete` to
+`complete.py` before argparse runs.
 
 The module-by-module map is in `ARCHITECTURE.md`. Read the part you are changing first, and update it with the
 code.
@@ -132,7 +133,7 @@ these together, with a CHANGELOG note:
   and return `None`/`False`/`1` for their callers to pass on. `log.error` is only for failures the command reports and
   carries on past, such as a failing hook.
 - A question is a `Question` (`questions.py`) with a key, asked with `ask()`, never with `input()`, so it can be
-  answered up front, as `init --answer KEY=VALUE` does.
+  answered up front, as `init --answer KEY=VALUE` does, and in JSON output.
 - Only status lines follow a step's last command, and a command's result, such as `alias show`'s, is printed directly
   so `--porcelain` keeps it. The command test helpers fail on a line after a step's status (`stray_lines`).
 

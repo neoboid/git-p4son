@@ -285,6 +285,8 @@ class WorkspaceTestCase(unittest.TestCase):
         super().setUp()
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)
+        # A command run's log file is in the workspace, which Windows can't delete while it is open.
+        self.addCleanup(log.file_log.close)
         self.ws = tempdir.name
         built = self._built_workspace()
         if built is not None:

@@ -1,8 +1,9 @@
 """A sync's checks, passes and end on the sync branch, which sync, its resume and cherry-pick share."""
 
+import contextlib
 import os
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 
@@ -139,6 +140,21 @@ class SyncContext:
     recorder: ProgressRecorder | NoProgress
     # The commits the passes made, as rows of the run's report: changelist, label, files committed and commit.
     synced: list[list[str]] = field(default_factory=list)
+
+    @contextlib.contextmanager
+    def ending(self) -> Iterator[None]:
+        """Add the commits made to a failure raised inside it."""
+        try:
+            yield
+        except BaseException as error:
+            if self.synced:
+                raise attach(error, Table(
+                    'Synced before it failed', self.synced))
+            raise
+
+    def result(self) -> Result[None]:
+        return ok(f'{plural(len(self.synced), "commit")} made',
+                  report=[Table('Synced', self.synced)] if self.synced else [])
 
 
 def _check_refused(refused: list[str], expected: set[str], returncode: int, workspace_dir: str) -> None:
@@ -361,14 +377,9 @@ def _run_sync_passes(catch_up: list[SyncPass], targets: list[SyncPass], settings
             (sync_pass, None) for sync_pass in catch_up]
         passes += [(target, target.subject(settings.depot_root))
                    for target in targets]
-        try:
+        with ctx.ending():
             end_sync(run_passes(passes, ctx, backend), ctx)
-        except BaseException as error:
-            if ctx.synced:
-                raise attach(error, Table(
-                    'Synced before it failed', ctx.synced))
-            raise
-    return ok(f'{plural(len(ctx.synced), "commit")} made', report=[Table('Synced', ctx.synced)] if ctx.synced else [])
+    return ctx.result()
 
 
 def _head(workspace_dir: str) -> Result[str]:

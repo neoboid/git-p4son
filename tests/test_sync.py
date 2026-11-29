@@ -654,6 +654,7 @@ class TestSyncResume(SyncTestCase):
         out = self.sync()
         self.assertIn(
             'Resuming the interrupted sync: 1 changelist left, to CL 102', out)
+        self.assertIn('[ok] Finished the interrupted sync\n', out)
         self.assertEqual(self.p4.transferred, ['g.txt'])
         self.assert_synced_as_if_uninterrupted()
 
@@ -731,7 +732,7 @@ class TestSyncResume(SyncTestCase):
         progress = self.interrupted_in_the_crash_window('101', '102')
         self.assertEqual(progress['passes'][0]['changelist'], 101)
         out = self.sync()
-        self.assertIn("the interrupted pass's own commit", out)
+        self.assertIn("The interrupted pass's own commit", out)
         self.assert_synced_as_if_uninterrupted()
 
     def test_a_hard_reset_after_the_interruption_resyncs_the_files_behind_the_have_list(self):
@@ -1074,7 +1075,7 @@ class TestSyncPutsRight(SyncTestCase):
         self.interrupted_in_the_crash_window('102')
         self.make_writable('x.log')
         out = self.sync()
-        self.assertIn("the interrupted pass's own commit", out)
+        self.assertIn("The interrupted pass's own commit", out)
         self.assertNotIn('Keeping the git-ignored files', out)
         self.assertEqual(self.synced_commits()[-1], 102)
         self.assertIsNone(self.sync_progress_file())
@@ -1392,6 +1393,8 @@ class TestSyncAbort(SyncTestCase):
         self.p4.transferred.clear()
         out = self.sync('--abort')
         self.assertIn('Aborting the interrupted sync: back to CL 101', out)
+        self.assertIn(
+            '[ok] Aborted the interrupted sync, back to CL 101\n', out)
         self.assertEqual(self.p4.transferred, ['f.txt'])
         self.assertEqual(self.synced_commits(), [101])
         self.assertEqual(self.p4.have, 101)
@@ -1602,6 +1605,8 @@ class TestSyncAbort(SyncTestCase):
         self.p4.transferred.clear()
         out = self.sync('--abort', '--dry-run')
         self.assertIn('Aborting the interrupted sync: back to CL 101', out)
+        self.assertIn(
+            '[ok] Would abort the interrupted sync, back to CL 101\n', out)
         self.assertEqual(self.p4.transferred, [])
         self.assertEqual(self.sync_progress_file(), progress)
 
@@ -1739,7 +1744,9 @@ class TestSyncBranch(SyncTestCase):
         head = self.git('rev-parse', 'HEAD')
         self.p4.transferred.clear()
         out = self.sync('--abort')
-        self.assertIn('stale', out)
+        self.assertIn('Sync commits:\n  git-p4son: p4 sync //myclient/...@105\n'
+                      '[warn] 1 sync commit made since the interrupted sync\n', out)
+        self.assertIn('[ok] Removed the stale sync progress\n', out)
         self.assertIsNone(self.sync_progress_file())
         self.assertEqual(self.git('rev-parse', 'HEAD'), head)
         self.assertEqual(self.p4.transferred, [])
@@ -1752,9 +1759,10 @@ class TestSyncBranch(SyncTestCase):
         self.git('commit', '-q', '--allow-empty', '-m',
                  'git-p4son: p4 sync //myclient/...@105')
         out = self.sync('--abort')
-        self.assertEqual(self.listed_under(out, 'Removing the stale sync progress')[2:], [
-            'b.txt', '[warn] The changes above, made while the sync was interrupted, stay saved under '
-            'refs/git-p4son/intersync-changes, each as ours/<path>'])
+        self.assertEqual(self.listed_under(out, 'Removing the stale sync progress')[1:], [
+            'Saved under refs/git-p4son/intersync-changes:', 'b.txt',
+            '[warn] The sync branch and the files stay as the later syncs left them; the changes above, made while the '
+            'sync was interrupted, stay saved under refs/git-p4son/intersync-changes, each as ours/<path>'])
         self.assertEqual(
             self.git('show', 'refs/git-p4son/intersync-changes:ours/b.txt'), 'mine')
         self.assertIsNone(self.sync_progress_file())

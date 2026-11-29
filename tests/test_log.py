@@ -159,7 +159,7 @@ class TestQuiet(unittest.TestCase):
 
 
 class TestCommandTruncation(unittest.TestCase):
-    @mock.patch('git_p4son.log.shutil.get_terminal_size')
+    @mock.patch('git_p4son.render.shutil.get_terminal_size')
     def test_truncates_to_leave_room_for_spinner(self, mock_terminal_size):
         mock_terminal_size.return_value = os.terminal_size((40, 20))
         line = '> powershell.exe ' + ('x' * 80) + 'hook.ps1'
@@ -171,7 +171,7 @@ class TestCommandTruncation(unittest.TestCase):
         self.assertTrue(truncated.endswith('hook.ps1'))
         self.assertIn(' ... ', truncated)
 
-    @mock.patch('git_p4son.log.shutil.get_terminal_size')
+    @mock.patch('git_p4son.render.shutil.get_terminal_size')
     @mock.patch('sys.stdout')
     def test_command_keeps_full_final_line(self, _stdout, mock_terminal_size):
         mock_terminal_size.return_value = os.terminal_size((40, 20))
@@ -180,8 +180,8 @@ class TestCommandTruncation(unittest.TestCase):
 
         log.command(command, truncate_for_spinner=True)
 
-        self.assertIn(' ... ', log._spinner_line)
-        self.assertEqual(log._spinner_final_line, f'> {command}')
+        self.assertIn(' ... ', log.terminal._spinner_line)
+        self.assertEqual(log.terminal._spinner_final_line, f'> {command}')
 
 
 class TestStrayLines(unittest.TestCase):

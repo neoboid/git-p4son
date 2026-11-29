@@ -10,9 +10,11 @@ from git_p4son.git import author_dates
 from git_p4son.git_backend import GitBackend
 from git_p4son.new import new_command
 from git_p4son.review_tools import SWARM_SHELF_DELAY
-from git_p4son.update import _step, update_command
+from git_p4son.update import UpdateJob, update_command
 from tests.helpers import (
     report,
+    fail_steps,
+    patch_steps,
     CHECK_REVISIONS,
     FEATURE_DESCRIPTION,
     FEATURE_OPENED,
@@ -26,15 +28,6 @@ from tests.helpers import (
     recorded,
     start_patch,
 )
-
-
-def _args(**overrides):
-    defaults = dict(workspace_dir='/ws', changelist='100', dry_run=False,
-                    base_branch='HEAD~1', no_edit=False,
-                    shelve=False, message=None, no_commit_list=False,
-                    file=None, per_commit=False)
-    defaults.update(overrides)
-    return cli_args(['update'], **defaults)
 
 
 class UpdateTestCase(P4RepoTestCase):
@@ -237,14 +230,13 @@ class TestUpdateUnopened(UpdateTestCase):
         self.p4.ignored.add('gen.txt')
         self.update_fails('--per-commit', '--shelve',
                           message=r'p4 did not open 1 of 1 file in CL 101\. Leave .*\.p4ignore so p4 takes them\.\n'
-                          r'Step 1 of 2 failed at \w+ Add gen\n'
                           r'After fixing the problem, resume with: git p4son update 101 --shelve --per-commit$')
         self.assertEqual(self.p4.shelved, {})
 
 
 class TestSteps(unittest.TestCase):
     def commands(self, **overrides):
-        return shlex.join(_step('100', _args(**overrides)))
+        return shlex.join(UpdateJob('100', **overrides).command_line('100'))
 
     def test_plain_update(self):
         self.assertEqual(self.commands(), 'update 100')
@@ -289,13 +281,8 @@ class TestUpdatePerCommit(UpdateTestCase):
 
     def test_message_goes_to_the_first_step_only(self):
         messages = []
-        real = update_command
-
-        def record_message(args):
-            messages.append(args.message)
-            return real(args)
-        start_patch(self, 'git_p4son.cli.update_command',
-                    side_effect=record_message)
+        patch_steps(self, UpdateJob,
+                    lambda args: messages.append(args.message))
         self.update('-m', 'One\nTwo')
         self.assertEqual(messages, ['One\nTwo', None])
         self.assertEqual(self.p4.pending['101'][:2], ['One', 'Two'])
@@ -311,28 +298,21 @@ class TestUpdatePerCommit(UpdateTestCase):
 
     def test_failure_says_how_to_resume(self):
         """The hint resumes after the last commit that worked, with the same flags."""
-        calls = []
-        real = update_command
-
-        def fail_second(args):
-            calls.append(args)
-            if len(calls) == 2:
-                raise CommandError('p4 said no')
-            return real(args)
-        start_patch(self, 'git_p4son.cli.update_command',
-                    side_effect=fail_second)
+        patch_steps(self, UpdateJob, fail_steps(
+            CommandError('p4 said no'), at=2))
         first_commit = self.git('rev-parse', 'HEAD~1')
         self.command_fails(update_command, ['update', '101', '--per-commit', '--shelve', '-b', 'main'],
-                           message=r'p4 said no\nStep 2 of 2 failed at \w+ Replace b with c\n'
+                           message=r'^p4 said no\n'
                                    r'After fixing the problem, resume with: '
                                    rf'{self.p4son_command} update 101 --shelve --per-commit -b {first_commit}$')
 
     def fail_first_step(self, argv, **overrides):
         """Run update with argv and the first step failing; returns the error message."""
-        start_patch(self, 'git_p4son.cli.update_command',
-                    side_effect=CommandError('p4 said no'))
-        with captured_output(), self.assertRaises(CommandError) as raised:
-            update_command(cli_args(argv, workspace_dir=self.ws, **overrides))
+        patch_steps(self, UpdateJob, fail_steps(
+            CommandError('p4 said no'), at=1))
+        with captured_output(), self.assertRaises(CommandError) as raised, \
+                self.command_args(argv, **overrides) as args:
+            update_command(args)
         return report(raised.exception)
 
     def test_failed_first_step_resumes_with_the_message(self):
@@ -341,14 +321,14 @@ class TestUpdatePerCommit(UpdateTestCase):
         error = self.fail_first_step(
             ['update', '101', '--per-commit', '-b', 'main', '-m', '-WIP title'])
         self.assertTrue(error.endswith(
-            f"resume with: git p4son update 101 --per-commit '--message=-WIP title' -b {main}"), error)
+            f"resume with: {self.p4son_command} update 101 --per-commit '--message=-WIP title' -b {main}"), error)
 
     def test_failed_first_step_resumes_with_the_message_file(self):
         main = self.git('rev-parse', 'main')
         error = self.fail_first_step(['update', '101', '--per-commit', '-b', 'main', '-F', '/tmp/msg.txt'],
                                      message='From the file')
         self.assertTrue(error.endswith(
-            f'resume with: git p4son update 101 --per-commit -F /tmp/msg.txt -b {main}'), error)
+            f'resume with: {self.p4son_command} update 101 --per-commit -F /tmp/msg.txt -b {main}'), error)
 
     def test_dry_run_prints_the_steps(self):
         out = self.update('--dry-run')
@@ -462,16 +442,8 @@ class TestUpdateIncluded(IncludedTestCase):
     def test_a_failed_per_commit_step_resumes_without_a_base(self):
         self.commit_change_c()
         self.commit('Change d')
-        calls = []
-        real = update_command
-
-        def fail_second(args):
-            calls.append(args)
-            if len(calls) == 2:
-                raise CommandError('p4 said no')
-            return real(args)
-        start_patch(self, 'git_p4son.cli.update_command',
-                    side_effect=fail_second)
+        patch_steps(self, UpdateJob, fail_steps(
+            CommandError('p4 said no'), at=2))
         self.command_fails(update_command, ['update', '101', '--per-commit'],
                            message=rf'resume with: {self.p4son_command} update 101 --per-commit$')
         self.update('--per-commit')
@@ -824,7 +796,7 @@ class TestUpdateIncludedGitRewrites(IncludedTestCase):
         self.commit_change_c()
         out = self.update('--per-commit', '--shelve')
         self.assertEqual(out.count('Gone from the branch'), 1)
-        self.assertIn('[ok] 1 commit still included, 1 new\n', out)
+        self.assertIn('[warn] 1 commit still included, 1 new\n', out)
         self.assertIn('included: number 1.', out)
         self.assertEqual(self.p4.pending['101'][-1], '3. Change c')
         self.assertEqual(len(self.shelves()), 1)

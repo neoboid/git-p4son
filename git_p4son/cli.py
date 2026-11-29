@@ -85,7 +85,7 @@ def _add_ignore_out_of_date(parser: argparse.ArgumentParser) -> None:
 
 def _add_new_args(parser: argparse.ArgumentParser) -> None:
     """Add the arguments new and review share."""
-    # Set by run_per_commit for the new it runs as a step.
+    # Always False from the command line; the step NewJob starts for a per-commit run sets it.
     parser.set_defaults(per_commit_step=False)
     _add_message_args(
         parser,
@@ -376,7 +376,7 @@ Examples:
         'unless -m or -F replaces it. By default also opens changed files '
         'for edit.'
     )
-    # per_commit_step is set by run_per_commit for the update it runs as a step.
+    # per_commit_step is always False from the command line; a per-commit run sets it on the UpdateJob of a step.
     update_parser.set_defaults(
         func=update_command, needs_clean=_needs_clean_to_edit, per_commit_step=False)
     _add_branch_keyword_arg(update_parser, 'changelist',

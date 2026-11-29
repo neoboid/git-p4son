@@ -1,36 +1,17 @@
 """Runs a git p4son step on each commit since a base branch, with that commit checked out."""
 
-import argparse
-import contextlib
 import shlex
 import time
+from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Literal
 
-from .backend import Backend
 from .common import CommandError
 from .git import branch_name, get_commits_since, resolve_commit
+from .jobs import Job, Result, attach, job, ok, workspace
+from .report import Fact, Items
 from .log import log, plural
 from .words import command
-
-
-def _parse(step: list[str], base: str | None, message: str | None, workspace_dir: str,
-           backend: Backend, base_name: str | None) -> argparse.Namespace:
-    """Parse a step's arguments with base, if any, and message, set up as run_command would, base_name as the base
-    given."""
-    # Imported here: cli imports the commands that import this module.
-    from .cli import create_parser
-    argv = [*step, *(['-b', base] if base is not None else [])]
-    if message is not None:
-        # One argument: argparse would read a message starting with - after -m as an option.
-        argv.append(f'--message={message}')
-    args = create_parser().parse_args(argv)
-    args.workspace_dir = workspace_dir
-    args.invocation_dir = workspace_dir
-    args.backend = backend
-    args.base_given = None if base is None else base_name or base
-    args.per_commit_step = True
-    return args
 
 
 def _title(name: str, label: str) -> str:
@@ -58,77 +39,113 @@ def _resume_hint(rest: list[str], resume_after: str | None, message: str | None,
     return f'{note} After fixing the problem, resume with: {line}'.lstrip()
 
 
-def run_per_commit(first: list[str], rest: list[str] | None, base_branch: str, workspace_dir: str,
-                   backend: Backend, *, sleep: int | None, dry_run: bool,
-                   message: str | None = None, message_file: str | None = None,
-                   resumable: Callable[[], str | None] | None = None, base_name: str | None = None,
-                   only: list[str] | None = None,
-                   base_to: Literal['every step', 'the first step', 'no step'] = 'every step') -> None:
-    """Run the git p4son arguments first on the oldest commit since base_branch, rest (or first) on each later one,
-    with -b at base_branch for the steps base_to names. Steps without -b, and the resume hint unless every step gets
-    it, leave it to a record to say where to start.
+# A step's job, any callable that runs one, from its number, the -b it gets (None leaves it to the record) and the
+# message it gets.
+StepJob = Callable[[int, str | None, str | None], Callable[[], None]]
 
-    A failing step raises CommandError naming it and the command that resumes after the last commit that worked,
-    unless resumable returns None; any text it returns goes before that command."""
-    rest = rest or first
 
-    log.heading('Finding commits')
-    base = resolve_commit(base_branch, workspace_dir)
-    commits = get_commits_since(base, workspace_dir, backend.revision)
-    if only is not None:
-        wanted = {resolve_commit(revision, workspace_dir) for revision in only}
+@dataclass(frozen=True)
+class PerCommitJob(Job[None]):
+    """Run a job on each commit since base_branch, oldest first, with that commit checked out.
+
+    A failing step raises CommandError naming it, with resume_hint's text, if any, for the commit it resumes after and
+    the message the step got."""
+    title: str
+    make_step: StepJob
+    base_branch: str
+    sleep: int | None
+    dry_run: bool
+    # What the first step and the later ones run, as git p4son arguments, for the plan and the result.
+    first: list[str]
+    rest: list[str]
+    message: str | None = None
+    resume_hint: Callable[[str | None, str | None],
+                          str | None] = lambda after, message: None
+    only: list[str] | None = None
+    base_to: Literal['every step', 'the first step', 'no step'] = 'every step'
+
+    @property
+    def ran(self) -> str:
+        steps = [self.first] if self.rest == self.first else [
+            self.first, self.rest]
+        return ', then '.join(f'{command()} {shlex.join(step)}' for step in steps)
+
+    def run(self) -> Result[None]:
+        base, commits = find_commits(self)
+        total = plural(len(commits), 'step')
+        names = [(f'{number} of {len(commits)}', f'{commit[:7]} {subject}')
+                 for number, (commit, subject) in enumerate(commits, 1)]
+        if self.dry_run:
+            if self.message is not None:
+                show('Changelist description', self.message,
+                     f'For step 1, {command()} {shlex.join(self.first)}')
+            show(f'Planning {total}', '\n'.join(_title(name, label) for name, label in names),
+                 f'Would run {total}, {self.ran}')
+            return ok(f'Planned {total}')
+
+        resume_after = base
+        with workspace().backend.checkouts() as checkout:
+            for number, ((commit, _), (name, label)) in enumerate(zip(commits, names), 1):
+                message = self.message if number == 1 else None
+                step = self.make_step(
+                    number, base if self.base_to == 'every step' or (
+                        self.base_to == 'the first step' and number == 1) else None, message)
+                try:
+                    run_step(_title(name, label), label,
+                             commit, checkout, step)
+                except CommandError as error:
+                    hint = self.resume_hint(
+                        resume_after if self.base_to == 'every step' else None, message)
+                    if hint:
+                        error.add_note(hint)
+                    raise attach(error, Fact(
+                        'Steps done', f'{number - 1} of {len(commits)}'))
+                resume_after = commit
+                if self.sleep is not None and number < len(commits):
+                    sleep(self.sleep)
+        return ok(f'Ran {total}, {self.ran}', report=[Items('Commits', [label for _, label in names])])
+
+
+@job('Finding commits')
+def find_commits(loop: PerCommitJob) -> Result[tuple[str, list[tuple[str, str]]]]:
+    workspace_dir = workspace().dir
+    base = resolve_commit(loop.base_branch, workspace_dir)
+    commits = get_commits_since(
+        base, workspace_dir, workspace().backend.revision)
+    if loop.only is not None:
+        wanted = {resolve_commit(revision, workspace_dir)
+                  for revision in loop.only}
         commits = [(commit, subject)
                    for commit, subject in commits if commit in wanted]
     if not commits:
         raise CommandError(
-            f'No commits found since {branch_name(base_branch)}')
-    log.success(
-        f'{plural(len(commits), "commit")} since {branch_name(base_branch)}')
+            f'No commits found since {branch_name(loop.base_branch)}')
+    return ok(f'{plural(len(commits), "commit")} since {branch_name(loop.base_branch)}', (base, commits),
+              commits=[commit for commit, _ in commits])
 
-    total = plural(len(commits), 'step')
-    steps = [first] + [rest] * (len(commits) - 1)
-    names = [(f'{number} of {len(commits)}', f'{commit[:7]} {subject}')
-             for number, (commit, subject) in enumerate(commits, 1)]
-    ran = ', then '.join(f'{command()} {shlex.join(step)}' for step in (
-        [first] if rest == first else steps[:2]))
-    if dry_run:
-        if message is not None:
-            log.heading('Changelist description')
-            log.info(message)
-            log.success(f'For step 1, {command()} {shlex.join(first)}')
-        log.heading(f'Planning {total}')
-        for name, label in names:
-            log.info(_title(name, label))
-        log.success(f'Would run {total}, {ran}')
-        return
 
-    resume_after = base
-    with contextlib.ExitStack() as stack:
-        for number, ((commit, _), step, (name, label)) in enumerate(zip(commits, steps, names), 1):
-            if number == 1:
-                checkout = stack.enter_context(backend.checkouts())
-            log.heading(_title(name, label))
-            checkout(commit)
-            log.success(f'Checked out, running {command()} {shlex.join(step)}')
-            step_message = message if number == 1 else None
-            with_base = base_to == 'every step' or (
-                base_to == 'the first step' and number == 1)
-            args = _parse(step, base if with_base else None, step_message,
-                          workspace_dir, backend, base_name)
-            try:
-                args.func(args)
-            except CommandError as error:
-                hint = _resume_hint(rest, resume_after if base_to == 'every step' else None, step_message,
-                                    message_file, resumable)
-                error.add_note(f'Step {name} failed at {label}')
-                if hint:
-                    error.add_note(hint)
-                raise
-            log.heading(f'Step {name} done')
-            log.success(label)
-            resume_after = commit
-            if sleep is not None and number < len(steps):
-                log.heading(f'Sleeping for {sleep} seconds')
-                time.sleep(sleep)
-                log.success(f'Slept {sleep} seconds')
-    log.success(f'Ran {total}, {ran}')
+@job('{title}')
+def run_step(title: str, label: str, commit: str, checkout: Callable[[str], None],
+             step: Callable[[], None]) -> Result[None]:
+    """Check out commit, then run the step's job on it."""
+    check_out(commit, checkout)
+    step()
+    return ok(label, commit=commit)
+
+
+@job('Checking out')
+def check_out(commit: str, checkout: Callable[[str], None]) -> Result[None]:
+    checkout(commit)
+    return ok(commit[:7])
+
+
+@job('{title}')
+def show(title: str, text: str, status: str) -> Result[None]:
+    log.info(text)
+    return ok(status)
+
+
+@job('Sleeping for {seconds} seconds')
+def sleep(seconds: int) -> Result[None]:
+    time.sleep(seconds)
+    return ok(f'Slept {seconds} seconds')

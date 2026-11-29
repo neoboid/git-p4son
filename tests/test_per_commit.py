@@ -4,12 +4,13 @@ import unittest
 
 from git_p4son.git_backend import GitBackend
 from git_p4son.common import CommandError, RunError
-from git_p4son.per_commit import run_per_commit
-from tests.helpers import captured_output, GitRepoTestCase, report, start_patch
+from git_p4son.jobs import Workspace, in_workspace, job, ok
+from git_p4son.per_commit import PerCommitJob, _resume_hint
+from tests.helpers import captured_output, GitRepoTestCase, job_stack, report, start_patch
 
 
-class TestRunPerCommit(GitRepoTestCase):
-    """run_per_commit of update first, then update rest, over the two commits on branch feature."""
+class TestPerCommitJob(GitRepoTestCase):
+    """PerCommitJob of a step named first, then steps named rest, over the two commits on branch feature."""
 
     def build_workspace(self):
         super().build_workspace()
@@ -24,24 +25,36 @@ class TestRunPerCommit(GitRepoTestCase):
         self.ran = []
         self.errors = {}
         self.sleep = start_patch(self, 'git_p4son.per_commit.time.sleep')
-        start_patch(self, 'git_p4son.cli.update_command',
-                    side_effect=self.update)
 
-    def update(self, args):
-        """Record (changelist, commit subject, base, message), then raise the error set for the changelist."""
-        self.ran.append((args.changelist, self.git(
-            'log', '-1', '--format=%s'), args.base_branch, args.message))
-        if args.changelist in self.errors:
-            raise self.errors[args.changelist]
+    def make_step(self, number, base, message):
+        """The step job: record (name, commit subject, base, message), then raise the error set for the name."""
+        name = 'first' if number == 1 else 'rest'
 
-    def run_steps(self, base_branch='main', **kwargs):
-        """Run update first, then update rest, with kwargs; returns everything it printed."""
+        @job('Running {name}')
+        def step(name):
+            self.ran.append(
+                (name, self.git('log', '-1', '--format=%s'), base, message))
+            if name in self.errors:
+                raise self.errors[name]
+            return ok(name)
+        return lambda: step(name)
+
+    def run_steps(self, base_branch='main', rest=('update', 'rest'), message_file=None, resumable=None,
+                  **kwargs):
+        """Run first, then rest, with kwargs, and the resume hint new and update give; returns everything it
+        printed."""
         kwargs.setdefault('sleep', None)
         kwargs.setdefault('dry_run', False)
-        with captured_output() as out:
-            run_per_commit(['update', 'first'], ['update', 'rest'], base_branch, self.ws, GitBackend(self.ws),
-                           **kwargs)
-        return out.getvalue()
+        rest = list(rest)
+        with captured_output() as out, in_workspace(Workspace(self.ws, GitBackend(self.ws))):
+            try:
+                PerCommitJob('Running per commit', self.make_step, base_branch, first=['update', 'first'],
+                             rest=rest, resume_hint=lambda after, message: _resume_hint(
+                                 rest, after, message, message_file, resumable),
+                             **kwargs)()
+            finally:
+                self.out = out.getvalue()
+        return self.out
 
     def step_fails(self, **kwargs):
         """Run the steps, expecting a CommandError; returns it."""
@@ -56,22 +69,19 @@ class TestRunPerCommit(GitRepoTestCase):
                                     ('rest', 'Second commit', main, None)])
         self.assert_at('feature', self.feature_head)
 
-    def test_rest_defaults_to_first(self):
-        with captured_output() as out:
-            run_per_commit(['update', 'only'], None, 'main', self.ws, GitBackend(self.ws), sleep=None,
-                           dry_run=False)
-        self.assertEqual([name for name, *_ in self.ran], ['only', 'only'])
-        self.assertTrue(out.getvalue().endswith(
-            '[ok] Ran 2 steps, git p4son update only\n'), out.getvalue())
+    def test_the_result_names_one_command_when_every_step_runs_it(self):
+        out = self.run_steps(rest=('update', 'first'))
+        self.assertTrue(out.endswith(
+            '[ok] Ran 2 steps, git p4son update first\n'), out)
 
     def test_each_step_and_the_run_end_with_an_ok_line(self):
         out = self.run_steps(sleep=5)
         first, second = (self.git('log', '-1', '--format=%h %s', commit)
                          for commit in ('HEAD~1', 'HEAD'))
         self.assertIn(
-            f'# Step 1 of 2 done\n[ok] {first}\n\n# Sleeping for 5 seconds', out)
+            f'# Step 1 of 2: {first} done\n[ok] {first}\n\n# Sleeping for 5 seconds', out)
         self.assertIn(
-            f'# Step 2 of 2 done\n[ok] {second}\n\n# Returning to feature\n', out)
+            f'# Step 2 of 2: {second} done\n[ok] {second}\n\n# Returning to feature\n', out)
         self.assertTrue(out.endswith(
             '[ok] Ran 2 steps, git p4son update first, then git p4son update rest\n'), out)
 
@@ -81,23 +91,16 @@ class TestRunPerCommit(GitRepoTestCase):
 
     def test_a_failing_step_is_not_closed(self):
         self.errors['rest'] = CommandError('no')
-        with captured_output() as out, self.assertRaises(CommandError):
-            run_per_commit(['update', 'first'], ['update', 'rest'], 'main', self.ws, GitBackend(self.ws),
-                           sleep=None, dry_run=False)
-        self.assertIn('# Step 1 of 2 done', out.getvalue())
-        self.assertNotIn('# Step 2 of 2 done', out.getvalue())
-        self.assertIn('# Returning to feature', out.getvalue())
-        self.assertNotIn('Ran 2 steps', out.getvalue())
+        self.step_fails()
+        self.assertRegex(self.out, r'# Step 1 of 2: .* done\n')
+        self.assertNotRegex(self.out, r'# Step 2 of 2: .* done\n')
+        self.assertIn('# Returning to feature', self.out)
+        self.assertNotIn('Ran 2 steps', self.out)
 
     def test_message_goes_to_the_first_step_only(self):
         self.run_steps(message='One\nTwo')
         self.assertEqual(
             [message for *_, message in self.ran], ['One\nTwo', None])
-
-    def test_message_starting_with_a_dash(self):
-        """argparse would read "-WIP" after -m as an option."""
-        self.run_steps(message='-WIP')
-        self.assertEqual([message for *_, message in self.ran], ['-WIP', None])
 
     def test_relative_base_means_the_same_commit_for_every_step(self):
         self.run_steps(base_branch='HEAD~2')
@@ -125,9 +128,10 @@ class TestRunPerCommit(GitRepoTestCase):
         error = self.step_fails(message='M')
         first = f"{self.git('rev-parse', '--short=7', 'HEAD~1')} First commit"
         main = self.git('rev-parse', 'main')
-        self.assertEqual(report(error), f'p4 said no\nStep 1 of 2 failed at {first}\n'
-                         'After fixing the problem, resume with: '
+        self.assertEqual(report(error), 'p4 said no\nAfter fixing the problem, resume with: '
                          f'git p4son update rest --per-commit --message=M -b {main}')
+        self.assertEqual(job_stack(error), [
+                         'Running per commit', f'Step 1 of 2: {first}', 'Running first'])
         self.assertEqual(error.returncode, 3)
         self.assertEqual([name for name, *_ in self.ran], ['first'])
         self.assert_at('feature', self.feature_head)
@@ -152,8 +156,7 @@ class TestRunPerCommit(GitRepoTestCase):
         self.assertIn('\nCL 9 exists. After fixing the problem, resume with:',
                       report(self.step_fails(resumable=lambda: 'CL 9 exists.')))
         self.errors['rest'] = CommandError('no')
-        self.assertRegex(report(self.step_fails(resumable=lambda: None)),
-                         r'^no\nStep 2 of 2 failed at \w+ Second commit$')
+        self.assertEqual(report(self.step_fails(resumable=lambda: None)), 'no')
 
     def test_dry_run_prints_the_plan_without_checking_out(self):
         out = self.run_steps(dry_run=True, message='Line one\nLine two')
@@ -174,10 +177,9 @@ class TestRunPerCommit(GitRepoTestCase):
         start_patch(self, 'git_p4son.git_backend.switch_branch',
                     side_effect=RunError('git switch failed'))
         self.errors['first'] = CommandError('p4 said no')
-        with captured_output() as out, self.assertRaisesRegex(CommandError, '^p4 said no$'):
-            run_per_commit(['update', 'first'], ['update', 'rest'], 'main', self.ws, GitBackend(self.ws),
-                           sleep=None, dry_run=False)
-        self.assertIn('git switch failed', out.getvalue())
+        self.assertRegex(str(self.step_fails()),
+                         'p4 said no')
+        self.assertIn('git switch failed', self.out)
 
     def test_failing_return_after_success_raises(self):
         start_patch(self, 'git_p4son.git_backend.switch_branch',

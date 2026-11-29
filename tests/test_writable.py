@@ -206,7 +206,7 @@ class TestWritableCommand(GitRepoTestCase):
         self.assertFalse(self._writable(self.ignored))
 
     @mock.patch('git_p4son.writable.p4_get_opened_files')
-    @mock.patch('git_p4son.writable.get_client_spec')
+    @mock.patch('git_p4son.perforce.get_client_spec')
     def test_apply_off_keeps_opened_files_writable(self, mock_spec,
                                                    mock_opened):
         """apply off keeps p4-opened files writable and never touches ignored files."""
@@ -225,7 +225,7 @@ class TestWritableCommand(GitRepoTestCase):
         self.assertEqual(mock_opened.call_args.args[0], '//ws')
 
     @mock.patch('git_p4son.writable.p4_get_opened_files')
-    @mock.patch('git_p4son.writable.get_client_spec')
+    @mock.patch('git_p4son.perforce.get_client_spec')
     def test_apply_off_matches_opened_files_ignoring_case(self, mock_spec,
                                                           mock_opened):
         mock_spec.return_value = mock.Mock(allwrite=False)
@@ -236,7 +236,7 @@ class TestWritableCommand(GitRepoTestCase):
         self.assertTrue(self._writable(self.opened))
 
     @mock.patch('git_p4son.writable.p4_get_opened_files')
-    @mock.patch('git_p4son.writable.get_client_spec')
+    @mock.patch('git_p4son.perforce.get_client_spec')
     def test_apply_off_refuses_an_allwrite_workspace(self, mock_spec, mock_opened):
         mock_spec.return_value = mock.Mock(allwrite=True)
         self._set_all(stat.S_IRUSR | stat.S_IWUSR)
@@ -245,7 +245,7 @@ class TestWritableCommand(GitRepoTestCase):
         self.assertTrue(self._writable(self.tracked))
         mock_opened.assert_not_called()
 
-    @mock.patch('git_p4son.writable.get_client_spec')
+    @mock.patch('git_p4son.perforce.get_client_spec')
     def test_disable_refuses_an_allwrite_workspace_with_the_mode_kept(self, mock_spec):
         set_writable_mode(self.ws, True)
         mock_spec.return_value = mock.Mock(allwrite=True)
@@ -269,7 +269,7 @@ class TestWritableCommand(GitRepoTestCase):
         self.assertFalse(self._writable(self.ignored))
 
     @mock.patch('git_p4son.writable.p4_get_opened_files', return_value=[])
-    @mock.patch('git_p4son.writable.get_client_spec')
+    @mock.patch('git_p4son.perforce.get_client_spec')
     def test_disable_turns_mode_off_and_applies(self, mock_spec, _opened):
         mock_spec.return_value = mock.Mock(allwrite=False)
         mock_spec.return_value.name = 'ws'
@@ -279,7 +279,7 @@ class TestWritableCommand(GitRepoTestCase):
         self.assertFalse(is_writable_mode(self.ws))
         self.assertFalse(self._writable(self.tracked))
 
-    @mock.patch('git_p4son.writable.get_client_spec', return_value=None)
+    @mock.patch('git_p4son.perforce.get_client_spec', return_value=None)
     def test_apply_off_needs_a_perforce_workspace(self, _spec):
         self._set_all(stat.S_IRUSR | stat.S_IWUSR)
         with self.assertRaisesRegex(CommandError,

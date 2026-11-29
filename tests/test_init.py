@@ -604,7 +604,7 @@ class TestInitCommand(unittest.TestCase):
                 mock.patch('git_p4son.init.add_files'), \
                 mock.patch('git_p4son.init._configure_depot_root',
                            return_value=True), \
-                mock.patch('git_p4son.init.get_client_spec',
+                mock.patch('git_p4son.perforce.get_client_spec',
                            return_value=_MOCK_SPEC), \
                 mock.patch('os.path.exists', return_value=True), \
                 mock.patch('os.getcwd', return_value='/ws'), \
@@ -677,7 +677,7 @@ class TestInitCommand(unittest.TestCase):
     @mock.patch('git_p4son.init.add_files')
     @mock.patch('git_p4son.git.run')
     @mock.patch('git_p4son.init._configure_depot_root')
-    @mock.patch('git_p4son.init.get_client_spec', return_value=_MOCK_SPEC)
+    @mock.patch('git_p4son.perforce.get_client_spec', return_value=_MOCK_SPEC)
     @mock.patch('os.path.exists', return_value=False)
     @mock.patch('os.getcwd', return_value='/ws')
     def test_success(self, mock_cwd, mock_exists, mock_spec, mock_depot,
@@ -688,7 +688,7 @@ class TestInitCommand(unittest.TestCase):
         self.assertEqual(mock_run.call_count, 2)
         mock_add.assert_called_once_with(['.gitignore'], '/ws')
 
-    @mock.patch('git_p4son.init.get_client_spec', return_value=None)
+    @mock.patch('git_p4son.perforce.get_client_spec', return_value=None)
     @mock.patch('os.getcwd', return_value='/ws')
     def test_not_p4_workspace(self, mock_cwd, mock_spec):
         with self.assertRaisesRegex(CommandError,
@@ -699,7 +699,7 @@ class TestInitCommand(unittest.TestCase):
     @mock.patch('git_p4son.init.has_commits', return_value=True)
     @mock.patch('git_p4son.git.run')
     @mock.patch('git_p4son.init._configure_depot_root')
-    @mock.patch('git_p4son.init.get_client_spec', return_value=_MOCK_SPEC)
+    @mock.patch('git_p4son.perforce.get_client_spec', return_value=_MOCK_SPEC)
     @mock.patch('os.path.exists', return_value=True)
     @mock.patch('os.getcwd', return_value='/ws')
     def test_existing_repo_skips_git_init(self, mock_cwd, mock_exists,
@@ -714,7 +714,7 @@ class TestInitCommand(unittest.TestCase):
     @mock.patch('git_p4son.init.add_files')
     @mock.patch('git_p4son.git.run')
     @mock.patch('git_p4son.init._configure_depot_root')
-    @mock.patch('git_p4son.init.get_client_spec', return_value=_MOCK_SPEC)
+    @mock.patch('git_p4son.perforce.get_client_spec', return_value=_MOCK_SPEC)
     @mock.patch('os.path.exists', return_value=True)
     @mock.patch('os.getcwd', return_value='/ws')
     def test_existing_repo_without_commits_creates_initial_commit(
@@ -729,7 +729,7 @@ class TestInitCommand(unittest.TestCase):
 
     @mock.patch('git_p4son.init._configure_depot_root',
                 side_effect=CommandError('No depot root selected, aborting'))
-    @mock.patch('git_p4son.init.get_client_spec', return_value=_MOCK_SPEC)
+    @mock.patch('git_p4son.perforce.get_client_spec', return_value=_MOCK_SPEC)
     @mock.patch('os.getcwd', return_value='/ws')
     def test_depot_root_abort(self, mock_cwd, mock_spec, mock_depot):
         with self.assertRaisesRegex(CommandError, 'No depot root selected'):

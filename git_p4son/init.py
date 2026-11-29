@@ -18,7 +18,7 @@ from .depot import (
 )
 from .jobs import Job, Result, answer_given, ask, given_answers, job, ok, warn
 from .words import command, naming
-from .perforce import P4ClientSpec, get_client_spec
+from .perforce import find_client_spec
 from .questions import Question, yes_no
 from .report import Items
 from .skill import install_skill, is_claude_code_installed, is_skill_installed
@@ -254,15 +254,6 @@ def _colocate(cwd: str) -> Result[None]:
     return ok('Colocated')
 
 
-@job('Checking Perforce workspace')
-def _find_client_spec(cwd: str) -> Result[P4ClientSpec]:
-    spec = get_client_spec(cwd)
-    if not spec:
-        raise CommandError('Not inside a Perforce workspace. '
-                           'Is Perforce installed and configured?')
-    return ok(spec.name, spec)
-
-
 def init_command(args: argparse.Namespace) -> int:
     """Execute the init command."""
     return InitJob(os.getcwd(), _answers(args.answer or []))()
@@ -312,7 +303,7 @@ class InitJob(Job[int]):
 
 def _init_workspace(cwd: str) -> list[str]:
     """Set up git-p4son in the Perforce workspace at cwd; the next steps for the user to take."""
-    spec = _find_client_spec(cwd)
+    spec = find_client_spec(cwd)
     _configure_depot_root(spec.name, cwd, spec.root)
     writable, writable_changed = _configure_writable_mode(cwd)
     _configure_split_users(cwd)

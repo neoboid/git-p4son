@@ -16,7 +16,7 @@ from .common import (
     run_output_start,
     run_with_stream_output,
 )
-from .jobs import show
+from .jobs import Result, job, ok, show
 from .log import log, plural
 from .report import Items
 
@@ -103,6 +103,20 @@ def get_client_spec(cwd: str) -> P4ClientSpec | None:
         options=fields['Options'].split(),
         line_end=fields.get('LineEnd', 'local'),
     )
+
+
+@job('Checking Perforce workspace')
+def find_client_spec(cwd: str, check: Callable[[P4ClientSpec], None] | None = None) -> Result[P4ClientSpec]:
+    """The workspace's client spec, after check.
+
+    Raises CommandError outside a Perforce workspace."""
+    spec = get_client_spec(cwd)
+    if not spec:
+        raise CommandError('Not inside a Perforce workspace. '
+                           'Is Perforce installed and configured?')
+    if check is not None:
+        check(spec)
+    return ok(spec.name, spec)
 
 
 # --- changelist spec parsing ---

@@ -1,18 +1,25 @@
 """List-changes command implementation for git-p4son."""
 
 import argparse
+from .backend import Backend
 from .description import number_commits
 from .git import get_commit_subjects_since
-from .log import log
+from .jobs import Result, job, ok
+from .log import plural
+
+
+@job('Listing changes')
+def _list_changes(base_branch: str, workspace_dir: str, backend: Backend) -> Result[None]:
+    subjects = get_commit_subjects_since(
+        base_branch, workspace_dir, backend.revision)
+    if not subjects:
+        return ok('No changes found')
+    # The list is the command's result, which --porcelain leaves alone.
+    print('\n'.join(number_commits(subjects)))
+    return ok(f'Found {plural(len(subjects), "change")}')
 
 
 def list_changes_command(args: argparse.Namespace) -> int:
     """Execute the list-changes command."""
-    log.heading('Listing changes')
-    subjects = get_commit_subjects_since(args.base_branch, args.workspace_dir,
-                                         args.backend.revision)
-    if subjects:
-        print('\n'.join(number_commits(subjects)))
-    else:
-        log.success("No changes found")
+    _list_changes(args.base_branch, args.workspace_dir, args.backend)
     return 0

@@ -416,8 +416,10 @@ The module-by-module map of `git_p4son/`. `CLAUDE.md` covers `cli.py` and the ru
   an error or Ctrl-C with SIGINT, or on Windows with a Ctrl-Break to a process group of its own, and kills after 10
   seconds or on a second Ctrl-C), commands run on the terminal (`run_interactive()`, used by review tools), commands
   whose stdout is read while their stderr shows (`run_for_output()`, used by sync targets), `normalize_workspace_path`,
-  `restoring` (the backends' `checkouts` return through it), and the interactive prompts `prompt_choice`, `prompt_menu`
-  and `prompt_numbered`.
+  and `restoring` (the backends' `checkouts` return through it).
+
+- **`prompt.py`** - The interactive prompts `init` asks with: `prompt_choice`, `prompt_menu` and `prompt_numbered`,
+  answered by an option, its first letter or its number, each returning None at the end of input.
 
 - **`log.py`** - All user-facing output goes through the `log` singleton: headings, success, warning and error lines,
   file changes, command echo with a spinner, child process output, and quiet and verbose modes, with

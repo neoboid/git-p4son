@@ -6,7 +6,8 @@ import shutil
 
 from . import jj
 from .backend import workspace_lock
-from .common import CommandError, prompt_choice, prompt_menu, prompt_numbered
+from .common import CommandError
+from .prompt import prompt_choice, prompt_menu, prompt_numbered
 from .config import set_setting_in_place
 from .depot import (
     WORKSPACE_DEPOT_ROOT,

@@ -1,7 +1,7 @@
 # Bash completion for "jj p4son", the jj alias that runs git-p4son.
 #
-# Completes the words after "p4son" through "git-p4son complete", and hands every other jj completion to jj's own
-# completer, so load it after jj's completion setup.
+# Completes the words after "p4son", or any jj alias that runs git-p4son, through "git-p4son complete", and hands every
+# other jj completion to jj's own completer, so load it after jj's completion setup.
 #
 # Installation (pip install):
 #   Add to ~/.bashrc, after jj's completion:
@@ -12,6 +12,22 @@
 #     source /path/to/git-p4son/git_p4son/completions/git-p4son-jj.bash
 
 source "$(dirname "${BASH_SOURCE[0]}")/git-p4son.bash"
+
+# Whether $1 is a jj alias that runs git-p4son, as init's p4son does; jj is asked about any other word once a shell.
+__git_p4son_is_jj_alias() {
+    [[ $1 == p4son ]] && return 0
+    # bash 3.2 has no associative arrays: the words asked about, each as " word=y " or " word=n ".
+    case "$__git_p4son_jj_known" in
+        *" $1=y "*) return 0 ;;
+        *" $1=n "*) return 1 ;;
+    esac
+    local definition answer=n
+    local runs='\["util","exec","--",("git","p4son"|"[^"]*git-p4son(\.exe)?")\]'
+    definition=$(jj --ignore-working-copy config list "aliases.$1" -T 'json(value)' 2>/dev/null)
+    [[ $definition =~ $runs ]] && answer=y
+    __git_p4son_jj_known="${__git_p4son_jj_known:- }$1=$answer "
+    [[ $answer == y ]]
+}
 
 _git_p4son_jj() {
     local i=1
@@ -24,7 +40,7 @@ _git_p4son_jj() {
             *) break ;;
         esac
     done
-    if (( i < COMP_CWORD )) && [[ "${COMP_WORDS[i]}" == "${GIT_P4SON_JJ_ALIAS:-p4son}" ]]; then
+    if (( i < COMP_CWORD )) && __git_p4son_is_jj_alias "${COMP_WORDS[i]}"; then
         # jj registers with nospace; git-p4son's candidates are whole words. bash 3.2 has no compopt.
         compopt +o nospace 2>/dev/null
         __git_p4son_complete_words "${COMP_WORDS[@]:i+1}"

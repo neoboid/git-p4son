@@ -1,7 +1,7 @@
 # Zsh completion for "jj p4son", the jj alias that runs git-p4son.
 #
-# Completes the words after "p4son" through _git-p4son, and hands every other jj completion to jj's own completer,
-# so load it after compinit and jj's completion setup.
+# Completes the words after "p4son", or any jj alias that runs git-p4son, through _git-p4son, and hands every other jj
+# completion to jj's own completer, so load it after compinit and jj's completion setup.
 #
 # Installation (pip install):
 #   Add to ~/.zshrc, after compinit and jj's completion:
@@ -14,6 +14,21 @@
 fpath=(${0:A:h} $fpath)
 autoload -Uz _git-p4son
 
+# The words asked about, y for a jj alias that runs git-p4son and n for any other.
+typeset -gA _git_p4son_jj_known
+
+# Whether $1 is a jj alias that runs git-p4son, as init's p4son does; jj is asked about any other word once a shell.
+__git_p4son_is_jj_alias() {
+    [[ $1 == p4son ]] && return 0
+    if [[ -z ${_git_p4son_jj_known[$1]} ]]; then
+        local runs='\["util","exec","--",("git","p4son"|"[^"]*git-p4son(\.exe)?")\]'
+        local definition=$(jj --ignore-working-copy config list "aliases.$1" -T 'json(value)' 2>/dev/null)
+        _git_p4son_jj_known[$1]=n
+        [[ $definition =~ $runs ]] && _git_p4son_jj_known[$1]=y
+    fi
+    [[ ${_git_p4son_jj_known[$1]} == y ]]
+}
+
 _git_p4son_jj() {
     local i=2
     # Skip jj's global options; zsh keeps "--config=x" one word.
@@ -24,7 +39,7 @@ _git_p4son_jj() {
             *) break ;;
         esac
     done
-    if (( i < CURRENT )) && [[ ${words[i]} == ${GIT_P4SON_JJ_ALIAS:-p4son} ]]; then
+    if (( i < CURRENT )) && __git_p4son_is_jj_alias ${words[i]}; then
         words=(git-p4son "${(@)words[i+1,-1]}")
         (( CURRENT -= i - 1 ))
         _git-p4son

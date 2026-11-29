@@ -260,8 +260,10 @@ The module-by-module map of `git_p4son/`. `CLAUDE.md` covers `cli.py` and the ru
 - **`complete.py`** - Shell completion: `run_complete` walks the argparse parser to suggest commands, flags, actions,
   aliases, split users, review tools and the `branch` keyword. Logging is silenced so stdout carries only candidates;
   the scripts in `completions/` call `git p4son complete`. Their `git-p4son-jj.*` hooks, which `completion --jj`
-  prints, complete `jj p4son` and hand every other `jj` completion to jj's own; `tests/test_completion_scripts.py`
-  runs them in each shell.
+  prints, complete the jj aliases that run git-p4son and hand every other `jj` completion to jj's own: `p4son`, which
+  `init` adds, without asking, and another word once `jj config list aliases.<word>`, as JSON whatever the TOML's
+  spelling, gives a definition that runs git-p4son, asked once per word a shell completes after, so no Python starts
+  for it; `tests/test_completion_scripts.py` runs them in each shell.
 
 - **`jj.py`** - Colocated jj workspaces. `operation` pins a jj operation and holds jj's working-copy lock while a
   command runs, yielding a `Workspace`, or None outside jj and with `lock_only`, which the git backend uses and which

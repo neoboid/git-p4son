@@ -7,15 +7,27 @@ import sys
 import unittest
 from importlib.resources import files
 
+from git_p4son import jj
 from tests.helpers import isolate_jj, requires, requires_jj, WorkspaceTestCase
 
 COMPLETIONS = str(files('git_p4son') / 'completions')
 CANDIDATES = ['sync\tSync the git repository with Perforce',
               'sync-split-users\tShow or edit the split users']
+# jj aliases that run git-p4son under other names, in the forms init writes and by hand, and ones that don't.
+RUN_GIT_P4SON = ('p4', 'gp', 'win', 'literal', 'tight', 'lines')
+RENAMED = {'p4': f'{{ definition = {jj._P4SON_ALIAS}, doc = "Run git-p4son" }}',
+           'gp': '["util", "exec", "--", "git", "p4son"]',
+           'win': '["util", "exec", "--", "C:\\\\Tools\\\\git-p4son.exe"]',
+           'literal': "['util', 'exec', '--', 'C:\\Tools\\git-p4son.exe']",
+           'tight': '["util","exec","--","git-p4son"]',
+           'lines': '[\n  "util",\n  "exec",\n  "--",\n  "git-p4son",\n]',
+           'gs': '["util", "exec", "--", "git-p4son", "sync"]',
+           'l': '["log", "-r", "all()"]'}
 
 
 class HookTestCase(WorkspaceTestCase):
-    """A stub git-p4son on PATH that logs the words it is asked to complete and prints CANDIDATES."""
+    """A stub git-p4son on PATH that logs the words it is asked to complete and prints CANDIDATES, and jj with no
+    aliases unless a test adds them with jj_aliases."""
 
     def setUp(self):
         super().setUp()
@@ -35,6 +47,12 @@ class HookTestCase(WorkspaceTestCase):
             os.chmod(stub, 0o755)
         self.env = {**os.environ, 'PATH': self.bin +
                     os.pathsep + os.environ['PATH']}
+
+    def jj_aliases(self, **aliases):
+        """Give jj's user config these aliases, each a definition as TOML."""
+        with open(os.environ['JJ_CONFIG'], 'w', encoding='utf-8') as f:
+            f.write(
+                '[aliases]\n' + ''.join(f'{name} = {definition}\n' for name, definition in aliases.items()))
 
     def run_shell(self, command):
         """Run command, a list, in the workspace with the stub first on PATH; returns its output lines."""
@@ -93,6 +111,15 @@ class TestBashHook(HookTestCase):
         self.assertEqual(self.complete('jj', 'p4son', 'sy', sourced=2), [
                          'sync', 'sync-split-users'])
 
+    def test_completes_after_any_jj_alias_that_runs_git_p4son(self):
+        self.jj_aliases(**RENAMED)
+        for alias in RUN_GIT_P4SON:
+            self.assertEqual(self.complete('jj', alias, 'sy'),
+                             ['sync', 'sync-split-users'])
+        for word in ('gs', 'l', 'log'):
+            self.complete('jj', word, 'sy')
+        self.assertEqual(self.asked(), ['complete -- sy'] * len(RUN_GIT_P4SON))
+
 
 @unittest.skipIf(sys.platform == 'win32', 'the zsh hook is tested on POSIX')
 @requires('zsh')
@@ -134,6 +161,16 @@ class TestZshHook(HookTestCase):
         self.assertEqual(self.complete('jj', 'lo'), ['jj: jj lo'])
         self.assertEqual(self.complete('jj', 'p4son'), ['jj: jj p4son'])
         self.assertEqual(self.asked(), [])
+
+    def test_completes_after_any_jj_alias_that_runs_git_p4son(self):
+        self.jj_aliases(**RENAMED)
+        for alias in RUN_GIT_P4SON:
+            self.assertEqual(self.complete('jj', alias, 'sy'), [
+                             line.replace('\t', ':') for line in CANDIDATES])
+        for word in ('gs', 'l', 'log'):
+            self.assertEqual(self.complete('jj', word, 'sy'),
+                             [f'jj: jj {word} sy'])
+        self.assertEqual(self.asked(), ['complete -- sy'] * len(RUN_GIT_P4SON))
 
     def test_registers_over_jj_s_own_completer_once(self):
         for setup, original in (('dynamic', '_clap_dynamic_completer_jj'), ('static', '_jj')):
@@ -185,6 +222,15 @@ class TestPowerShellHook(HookTestCase):
         self.assertIn('log', self.complete('jj lo', sourced=2))
         self.assertEqual(self.complete('jj p4son sy', sourced=2), [
                          'sync', 'sync-split-users'])
+
+    def test_completes_after_any_jj_alias_that_runs_git_p4son(self):
+        self.jj_aliases(**RENAMED)
+        for alias in RUN_GIT_P4SON:
+            self.assertEqual(self.complete(f'jj {alias} sy'),
+                             ['sync', 'sync-split-users'])
+        for word in ('gs', 'l', 'log'):
+            self.complete(f'jj {word} sy')
+        self.assertEqual(self.asked(), ['complete -- sy'] * len(RUN_GIT_P4SON))
 
     def test_an_unreadable_completer_table_leaves_jj_s_completer_in_place(self):
         """Should PowerShell's internals change, the hook warns and stays out, rather than leave jj without one."""

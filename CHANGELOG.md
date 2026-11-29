@@ -27,6 +27,8 @@
 - The messages of a sync that fails partway name `git p4son sync` to finish it and `git p4son sync --abort` to give
   it up, where they said to return once it was sorted out, and a file p4 couldn't replace to commit or restore the
   synced files
+- The `jj p4son` completion scripts complete after any jj alias that runs git-p4son, whatever it is named, asking jj
+  for its definition. `GIT_P4SON_JJ_ALIAS` is no longer read
 
 ## 0.14.0
 

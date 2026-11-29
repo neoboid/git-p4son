@@ -39,16 +39,24 @@ attributes file, so a developer's global git settings don't reach git or jj in t
 applies, as Git for Windows sets `core.autocrlf` there. It also drops the variables that tie git to a repository
 (`git rev-parse --local-env-vars`), as a hook in a linked worktree passes its `GIT_DIR` down to the tests it runs.
 
-Format code with `autopep8`:
+The integration tests in `integration/` run git-p4son from the outside, installed in a venv, against real git, jj and
+a local p4d in rsh mode; see `integration/README.md`. They need `p4d` and `p4` on `PATH`, run on macOS for now, and
+are not part of the unit tests or the pre-push hook:
 ```bash
-autopep8 -i -r git_p4son/ tests/
+python -m pytest integration
 ```
 
-**Important:** Before committing, always run `autopep8 -i -r git_p4son/ tests/` to format all changed code. The
-project must stay PEP 8 compliant at all times.
+Format code with `autopep8`:
+```bash
+autopep8 -i -r git_p4son/ tests/ integration/
+```
 
-Type-check `git_p4son/` and `tests/` with mypy in strict mode, once for Linux and once for Windows. Test functions may
-leave out annotations, but their bodies are still checked, and the shared `tests/helpers.py` is held to full strict:
+**Important:** Before committing, always run `autopep8 -i -r git_p4son/ tests/ integration/` to format all changed code.
+The project must stay PEP 8 compliant at all times.
+
+Type-check `git_p4son/`, `tests/` and `integration/` with mypy in strict mode, once for Linux and once for Windows. Test
+functions may leave out annotations, but their bodies are still checked, and the shared `tests/helpers.py` is held to
+full strict:
 ```bash
 scripts/typecheck.sh
 ```

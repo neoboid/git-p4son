@@ -1,0 +1,312 @@
+"""Run git-p4son from the outside: a seed p4d built once, a server of its own per scenario, and workspaces in it."""
+
+import io
+import marshal
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+
+WINDOWS = sys.platform == 'win32'
+# A P4CONFIG name no file has, so no config file anywhere can point p4 at another server.
+_NO_P4CONFIG = '.p4config-git-p4son-integration-none'
+# What a scenario keeps of the developer's environment: finding programs, the temp dir, the locale, Windows itself.
+_KEPT_ENV = ('PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL',
+             'LC_CTYPE')
+SEED_USER = 'seeder'
+UPSTREAM_USER = 'upstream'
+USER = 'dev'
+# init's questions, in the order it asks them. Its Claude Code skill question is left out, as it is asked only when
+# the scenario's CLAUDE_CONFIG_DIR exists: a scenario that creates it must add the question here.
+INIT_QUESTIONS = ('depot_root', 'writable',
+                  'split_users', 'colocate', 'jj_alias')
+_SYNC_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@(\d+)$')
+
+
+@dataclass
+class Run:
+    """A finished command: its arguments, exit code and output."""
+    args: list[str]
+    returncode: int
+    stdout: str
+    stderr: str
+
+    def __str__(self) -> str:
+        return (f'$ {" ".join(self.args)}\nexit {self.returncode}\n'
+                f'--- stdout\n{self.stdout}--- stderr\n{self.stderr}')
+
+
+class CommandFailed(AssertionError):
+    """A harness command that had to succeed exited non-zero."""
+
+
+def run(args: list[str], cwd: Path, env: dict[str, str], input: str | None = None, check: bool = True) -> Run:
+    """Run args in cwd with env; raises CommandFailed if check and it exits non-zero."""
+    result = subprocess.run(args, cwd=cwd, env={**env, 'PWD': str(cwd)}, input=input or '',
+                            capture_output=True, text=True, encoding='utf-8', errors='replace')
+    done = Run(args, result.returncode, result.stdout, result.stderr)
+    if check and done.returncode != 0:
+        raise CommandFailed(str(done))
+    return done
+
+
+def base_env(home: Path, path_prefix: list[Path]) -> dict[str, str]:
+    """An environment with the developer's kept, and home, git, jj and p4's settings files all in home."""
+    home.mkdir(parents=True, exist_ok=True)
+    empty = home / 'empty'
+    empty.write_text('', encoding='utf-8')
+    gitconfig = home / 'gitconfig'
+    gitconfig.write_text('[user]\n\tname = Integration\n\temail = integration@example.com\n'
+                         '[init]\n\tdefaultBranch = main\n'
+                         f'[core]\n\texcludesFile = {empty.as_posix()}\n\tattributesFile = {empty.as_posix()}\n',
+                         encoding='utf-8')
+    jjconfig = home / 'jjconfig.toml'
+    jjconfig.write_text(
+        '[user]\nname = "Integration"\nemail = "integration@example.com"\n', encoding='utf-8')
+    env = {key: os.environ[key] for key in _KEPT_ENV if key in os.environ}
+    env.update({
+        'HOME': str(home),
+        'USERPROFILE': str(home),
+        'XDG_CONFIG_HOME': str(home / '.config'),
+        'CLAUDE_CONFIG_DIR': str(home / '.claude'),
+        'GIT_CONFIG_GLOBAL': str(gitconfig),
+        'JJ_CONFIG': str(jjconfig),
+        'P4CONFIG': _NO_P4CONFIG,
+        'P4ENVIRO': str(home / 'p4enviro'),
+        'P4TICKETS': str(home / 'p4tickets'),
+        'P4TRUST': str(home / 'p4trust'),
+        'P4ALIASES': str(home / 'p4aliases-none'),
+        # A command that opens an editor fails at once, rather than waiting on one.
+        'GIT_EDITOR': 'false',
+        'JJ_EDITOR': 'false',
+        'PATH': os.pathsep.join([*map(str, path_prefix), os.environ.get('PATH', '')]),
+    })
+    return env
+
+
+@dataclass
+class Server:
+    """A p4d server root, run in rsh mode: each p4 command starts p4d on the root and it exits with the command."""
+    root: Path
+
+    @property
+    def port(self) -> str:
+        return f'rsh:p4d -r "{self.root}" -L log -J off -i'
+
+    def check(self, env: dict[str, str], cwd: Path) -> None:
+        """Fail unless p4, run with env in cwd, talks to this server: before anything writes to it."""
+        port = run(['p4', 'set', '-q', 'P4PORT'], cwd, env).stdout.strip()
+        if port != f'P4PORT={self.port}':
+            raise RuntimeError(
+                f'p4 resolves P4PORT to {port!r}, not the scenario server')
+        info = run(['p4', '-ztag', 'info'], cwd, env).stdout
+        if f'... serverRoot {self.root}\n' not in info:
+            raise RuntimeError(f'p4 info names another server root:\n{info}')
+
+    def copy(self, root: Path) -> 'Server':
+        """A copy of this idle server root at root."""
+        shutil.copytree(self.root, root)
+        return Server(root)
+
+    def open_client(self, ws: Path, base: dict[str, str], user: str, client: str, view: str) -> dict[str, str]:
+        """Create client, owned by user and rooted at the new directory ws, mapping view (a depot path ending in
+        /...) to its root; returns base with p4 pointed at this server as user on client."""
+        ws.mkdir(parents=True)
+        env = {**base, 'P4PORT': self.port, 'P4USER': user, 'P4CLIENT': client}
+        self.check(env, ws)
+        spec = (f'Client:\t{client}\nOwner:\t{user}\nRoot:\t{ws}\n'
+                'Options:\tnoallwrite noclobber nocompress unlocked nomodtime normdir\nLineEnd:\tlocal\n'
+                f'View:\n\t{view} //{client}/...\n')
+        run(['p4', 'client', '-i'], ws, env, input=spec)
+        return env
+
+
+def ztag(output: str) -> list[dict[str, str]]:
+    """The records of p4 -ztag output, each a field: value dict."""
+    records: list[dict[str, str]] = []
+    for block in output.split('\n\n'):
+        record = {}
+        for line in block.splitlines():
+            if line.startswith('... '):
+                key, _, value = line[4:].partition(' ')
+                record[key] = value
+        if record:
+            records.append(record)
+    return records
+
+
+class DepotBuilder:
+    """Submits files as one user, through a client of its own, recording each changelist in changes by name."""
+
+    def __init__(self, server: Server, ws: Path, base: dict[str, str], user: str,
+                 changes: dict[str, int] | None = None) -> None:
+        self.ws = ws
+        self.env = server.open_client(
+            ws, base, user, f'{user}-ws', '//depot/...')
+        run(['p4', 'sync', '-q'], ws, self.env)
+        self.changes = {} if changes is None else changes
+
+    def submit(self, name: str, description: str, write: dict[str, str] | None = None,
+               delete: list[str] | None = None) -> int:
+        """Submit write (depot-relative path: content, added or edited) and delete as changelist name."""
+        files = {self.ws / path: content for path,
+                 content in (write or {}).items()}
+        edited = [str(file) for file in files if file.exists()]
+        if edited:
+            run(['p4', 'edit', *edited], self.ws, self.env)
+        for file, content in files.items():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content, encoding='utf-8', newline='\n')
+        added = [str(file) for file in files if str(file) not in edited]
+        if added:
+            run(['p4', 'add', *added], self.ws, self.env)
+        if delete:
+            run(['p4', 'delete', *(str(self.ws / path)
+                for path in delete)], self.ws, self.env)
+        out = run(['p4', '-ztag', 'submit', '-d', description],
+                  self.ws, self.env).stdout
+        self.changes[name] = int(next(r['submittedChange']
+                                 for r in ztag(out) if 'submittedChange' in r))
+        return self.changes[name]
+
+
+@dataclass
+class Seed:
+    """The seed server and the changelists it holds, by name."""
+    server: Server
+    changes: dict[str, int]
+
+
+@dataclass
+class Workspace:
+    """A Perforce workspace of its own on a scenario server, driven through git-p4son with one backend.
+
+    changes starts as the seed's changelists and gains the ones upstream submits; scratch holds upstream's files."""
+    dir: Path
+    env: dict[str, str]
+    backend: str
+    server: Server
+    changes: dict[str, int]
+    scratch: Path
+    runs: list[Run] = field(default_factory=list)
+
+    @cached_property
+    def upstream(self) -> DepotBuilder:
+        """A second user, submitting to the scenario's server, as someone else would while the workspace works."""
+        return DepotBuilder(self.server, self.scratch / 'upstream-ws', base_env(self.scratch / 'upstream-home', []),
+                            UPSTREAM_USER, self.changes)
+
+    def run(self, *args: str, input: str | None = None, check: bool = True) -> Run:
+        done = run(list(args), self.dir, self.env, input=input, check=check)
+        self.runs.append(done)
+        return done
+
+    def p4son(self, *args: str, input: str | None = None, check: bool = True) -> Run:
+        """Run git-p4son as the backend's user would: git p4son, or jj p4son through init's alias."""
+        return self.run(self.backend, 'p4son', *args, input=input, check=check)
+
+    def p4(self, *args: str) -> Run:
+        return self.run('p4', *args)
+
+    def git(self, *args: str) -> Run:
+        return self.run('git', *args)
+
+    def jj(self, *args: str) -> Run:
+        return self.run('jj', *args)
+
+    def init(self, **answers: str) -> Run:
+        """Run git p4son init, answering the INIT_QUESTIONS named and taking the default for the rest."""
+        unknown = set(answers) - set(INIT_QUESTIONS)
+        assert not unknown, f'init asks no {unknown}'
+        return self.run('git', 'p4son', 'init', input=''.join(f'{answers.get(q, "")}\n' for q in INIT_QUESTIONS))
+
+    def start_at(self, change: int) -> None:
+        """Set the workspace up at change as the README does: sync it, init, the commands init lists, sync change."""
+        self.p4('sync', f'//...@{change}')
+        done = self.init(
+            colocate='yes') if self.backend == 'jj' else self.init()
+        for step in _next_steps(done.stdout):
+            if step.startswith(('git ', 'jj ')) and not step.startswith('git p4son'):
+                self.run(*shlex.split(step, posix=not WINDOWS))
+        self.p4son('sync', str(change))
+
+    def have(self) -> dict[str, int]:
+        """The depot files the workspace has, each with its revision."""
+        return {record['depotFile']: int(record['haveRev']) for record in ztag(self.p4('-ztag', 'have').stdout)}
+
+    def files(self) -> dict[str, str]:
+        """The files on disk outside .git, .jj and .git-p4son, by path relative to the workspace, with content."""
+        found = {}
+        for file in self.dir.rglob('*'):
+            relative = file.relative_to(self.dir)
+            if file.is_file() and relative.parts[0] not in ('.git', '.jj', '.git-p4son'):
+                found[relative.as_posix()] = file.read_text(encoding='utf-8')
+        return found
+
+    def depot_files(self, change: int) -> dict[str, str]:
+        """The files the workspace's view holds at change, by path relative to the workspace, with content."""
+        view = f'//{self.env["P4CLIENT"]}/...@{change}'
+        fstat = self.p4('-ztag', 'fstat', '-T',
+                        'depotFile,clientFile,headAction', view).stdout
+        paths = {record['depotFile']: Path(record['clientFile']).relative_to(self.dir).as_posix()
+                 for record in ztag(fstat) if 'delete' not in record['headAction']}
+        contents: dict[str, bytes] = {}
+        depot = ''
+        # p4 -G print: a stat record for each file, then the chunks of its content.
+        for record in self._p4_records('print', view):
+            if record['code'] == b'stat':
+                depot = record['depotFile'].decode()
+                contents[depot] = b''
+            elif record['code'] in (b'text', b'binary'):
+                contents[depot] += record['data']
+        return {paths[depot]: contents[depot].decode('utf-8') for depot in paths}
+
+    def _p4_records(self, *args: str) -> list[dict[str, bytes]]:
+        """p4 -G's records for args, as Python marshal dicts; raises CommandFailed if p4 reports an error."""
+        result = subprocess.run(['p4', '-G', *args], cwd=self.dir, env={**self.env, 'PWD': str(self.dir)},
+                                capture_output=True)
+        stream = io.BytesIO(result.stdout)
+        records = []
+        while stream.tell() < len(result.stdout):
+            records.append({key.decode(): value for key,
+                           value in marshal.load(stream).items()})
+        # p4 -G exits 0 on an error, which it reports as a record of its own.
+        errors = ''.join(record['data'].decode(errors='replace')
+                         for record in records if record['code'] == b'error')
+        done = Run(['p4', '-G', *args], result.returncode, f'({len(records)} records)\n',
+                   errors + result.stderr.decode(errors='replace'))
+        self.runs.append(done)
+        if done.returncode != 0 or errors:
+            raise CommandFailed(str(done))
+        return records
+
+    def sync_commits(self) -> list[int]:
+        """The changelists of the sync commits on the sync branch, newest first."""
+        if self.backend == 'jj':
+            out = self.jj('log', '--no-graph', '-r', '::main',
+                          '-T', 'description.first_line() ++ "\\n"').stdout
+        else:
+            out = self.git('log', '--format=%s', 'main').stdout
+        return [int(match[1]) for line in out.splitlines() if (match := _SYNC_SUBJECT.match(line))]
+
+    def last_synced(self) -> int:
+        """The changelist of the newest sync commit."""
+        return self.sync_commits()[0]
+
+    def assert_clean(self) -> None:
+        """Fail unless git, and with jj its working change, holds no changes."""
+        assert self.git(
+            'status', '--porcelain').stdout == '', 'git status shows changes'
+        if self.backend == 'jj':
+            assert self.jj(
+                'diff', '--summary').stdout == '', "jj's working change has changes"
+
+
+def _next_steps(output: str) -> list[str]:
+    """The lines init lists under Next steps."""
+    return [line[2:] for line in output.splitlines() if line.startswith('* ')]

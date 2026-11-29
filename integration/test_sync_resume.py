@@ -103,7 +103,7 @@ def _tool_over_a_writable_ignored_file(workspace: Workspace) -> tuple[Path, int]
 def _assert_tool_kept(workspace: Workspace, tool: Path, change: int, done: Run) -> None:
     assert tool.read_bytes() == b'built here'
     assert 'Files not synced (git-ignored and writable)' in done.stdout
-    assert 'Tools/Tool.dll' in done.stdout.splitlines()
+    assert '  Tools/Tool.dll' in done.stdout.splitlines()
     assert workspace.files() == workspace.depot_files(
         change) | {'Tools/Tool.dll': b'built here'}
     assert workspace.last_synced() == change

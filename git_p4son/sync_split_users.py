@@ -3,9 +3,11 @@
 import argparse
 
 from .common import CommandError
-from .words import command
 from .config import get_setting, set_setting_in_place
-from .log import log
+from .jobs import Result, attach, job, ok, show
+from .log import plural
+from .words import command
+from .report import Items
 from .perforce import get_existing_p4_users, get_p4_user
 
 # Substituted with the current p4 user on each use, so the list can be shared.
@@ -62,38 +64,34 @@ def resolve_split_users(users: list[str], workspace_dir: str) -> list[str]:
     if USER_PLACEHOLDER not in users:
         return _unique(users)
     current = None
+    said: list[str] = []
     try:
         current = get_p4_user(workspace_dir)
     except (CommandError, OSError) as error:
-        for line in getattr(error, 'stderr', None) or [str(error)]:
-            log.info(line)
+        said = getattr(error, 'stderr', None) or [str(error)]
     if not current:
-        raise CommandError(
+        refusal = CommandError(
             f'Cannot determine the current Perforce user for '
             f'{USER_PLACEHOLDER} in the split users. Check the p4 '
             'connection, or pass --no-split to sync without the '
             'configured split users.')
+        raise attach(refusal, Items('p4 said', said)) if said else refusal
     return _unique([current if user == USER_PLACEHOLDER else user
                     for user in users])
 
 
-def _list(workspace_dir: str) -> int:
-    """Print the configured split users, one per line."""
-    log.heading('Split users')
+@job('Split users')
+def _list(workspace_dir: str) -> Result[int]:
+    """Show the configured split users."""
     users = get_split_users(workspace_dir)
     if not users:
-        log.info('No split users configured. Add yourself with: '
-                 f'{command()} sync-split-users add --me')
-        return 0
+        return ok(f'None configured. Add yourself with: {command()} sync-split-users add --me', 0)
     # If the p4 user lookup fails, show the placeholder bare.
     current = (current_p4_user(workspace_dir)
                if USER_PLACEHOLDER in users else None)
-    for user in users:
-        if user == USER_PLACEHOLDER and current:
-            log.info(f'{user} ({current})')
-        else:
-            log.info(user)
-    return 0
+    show(Items('Configured', [f'{user} ({current})' if user == USER_PLACEHOLDER and current else user
+                              for user in users]))
+    return ok(plural(len(users), 'split user'), 0)
 
 
 def _requested(names: list[str], me: bool) -> list[str]:
@@ -106,9 +104,9 @@ def _requested(names: list[str], me: bool) -> list[str]:
     return requested
 
 
-def check_p4_users(names: list[str], workspace_dir: str) -> dict[str, str]:
+@job('Checking Perforce users')
+def check_p4_users(names: list[str], workspace_dir: str) -> Result[dict[str, str]]:
     """Map names to their server spelling; raise CommandError if any is unknown."""
-    log.heading('Checking Perforce users')
     existing = {user.lower(): user
                 for user in get_existing_p4_users(names, workspace_dir)}
     unknown = [name for name in names if name.lower() not in existing]
@@ -117,8 +115,7 @@ def check_p4_users(names: list[str], workspace_dir: str) -> dict[str, str]:
     if unknown:
         raise CommandError(f'No such Perforce users: {", ".join(unknown)}')
     canonical = {name: existing[name.lower()] for name in names}
-    log.success(', '.join(canonical.values()))
-    return canonical
+    return ok(', '.join(canonical.values()), canonical)
 
 
 def canonical_split_users(names: list[str], workspace_dir: str) -> list[str]:
@@ -131,53 +128,43 @@ def canonical_split_users(names: list[str], workspace_dir: str) -> list[str]:
     return [checked.get(name, name) for name in names]
 
 
-def _add(workspace_dir: str, names: list[str], me: bool) -> int:
+@job('Adding split users')
+def _add(workspace_dir: str, names: list[str], me: bool) -> Result[int]:
     """Add users to the split users, all or none of them."""
     # Check every name before writing.
     requested = canonical_split_users(_requested(names, me), workspace_dir)
-
-    log.heading('Adding split users')
     users = get_split_users(workspace_dir)
     present = {user.lower() for user in users}
-    added = 0
-    for name in requested:
-        if name.lower() in present:
-            log.info(f'{name} is already a split user')
-            continue
-        users.append(name)
-        present.add(name.lower())
-        log.success(name)
-        added += 1
-    if added:
-        set_split_users(workspace_dir, users)
-    return 0
+    added = [name for name in requested if name.lower() not in present]
+    already = [name for name in requested if name.lower() in present]
+    report = [Items('Already split users', already)] if already else []
+    if not added:
+        return ok('Nothing to add', 0, report=report)
+    set_split_users(workspace_dir, users + added)
+    return ok(f'Added {", ".join(added)}', 0, report=report)
 
 
-def _delete(workspace_dir: str, names: list[str], me: bool) -> int:
+@job('Removing split users')
+def _delete(workspace_dir: str, names: list[str], me: bool) -> Result[int]:
     """Remove users from the split users, all or none of them."""
     requested = _requested(names, me)
     users = get_split_users(workspace_dir)
     present = {user.lower() for user in users}
     missing = [name for name in requested if name.lower() not in present]
     if missing:
+        error = CommandError(f'Not a split user: {missing[0]}' if len(missing) == 1 else
+                             f'Not split users: {", ".join(missing)}')
         # An easy slip, since list shows your name next to $(user).
         current = (current_p4_user(workspace_dir)
                    if USER_PLACEHOLDER in users else None)
         if current and current.lower() in {name.lower() for name in missing}:
-            log.info(f'{USER_PLACEHOLDER} stands for {current}, '
-                     'remove it with --me')
-        if len(missing) == 1:
-            raise CommandError(f'Not a split user: {missing[0]}')
-        raise CommandError(f'Not split users: {", ".join(missing)}')
-
-    log.heading('Removing split users')
+            error.add_note(
+                f'{USER_PLACEHOLDER} stands for {current}, remove it with --me')
+        raise error
     removed = {name.lower() for name in requested}
-    for user in users:
-        if user.lower() in removed:
-            log.success(user)
     set_split_users(workspace_dir,
                     [user for user in users if user.lower() not in removed])
-    return 0
+    return ok(f'Removed {", ".join(user for user in users if user.lower() in removed)}', 0)
 
 
 def sync_split_users_command(args: argparse.Namespace) -> int:

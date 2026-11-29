@@ -759,8 +759,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                     workspace, self.temp_root, uses_crlf=False)
             self.assertIn('Content/image.png: base = sync456\n',
                           out.getvalue())
-            self.assertIn(
-                '\nContent/image.png\n[warn] 1 binary file', out.getvalue())
+            self.assertIn('restored:\n  Content/image.png\n', out.getvalue())
 
     def test_deleted_upstream_with_local_changes_not_restored(self):
         """A file deleted upstream with local changes is not restored."""
@@ -905,8 +904,8 @@ class TestMergeDeletedLocally(unittest.TestCase):
                              base_path=None)], ws, temp_root, uses_crlf=False)
             with open(path) as f:
                 self.assertEqual(f.read(), 'from perforce')
-        self.assertIn('[warn] 1 file deleted locally but modified in Perforce\n',
-                      out.getvalue())
+        self.assertIn('1 file deleted locally but modified in Perforce:\n  a.cpp\n'
+                      '[warn] Manually review changes and commit when ready\n', out.getvalue())
 
 
 class TestReportNotSynced(unittest.TestCase):
@@ -918,14 +917,14 @@ class TestReportNotSynced(unittest.TestCase):
         self.assertEqual(
             out.getvalue().lstrip('\n'),
             '# Git-ignored writable files overwritten by p4 (clobber enabled)\n'
-            'a.log\nb.log\n'
+            'Overwritten:\n  a.log\n  b.log\n'
             '[warn] 2 files overwritten\n')
 
     def test_a_nested_file_is_listed_with_forward_slashes(self):
         preps = [WritableSyncFileSet(ignored=['C:\\ws\\Tools\\Tool.dll'])]
         with captured_output() as out:
             report_not_synced(preps, ClobberMode.NOCLOBBER, 'C:\\ws')
-        self.assertIn('\nTools/Tool.dll\n', out.getvalue())
+        self.assertIn('\n  Tools/Tool.dll\n', out.getvalue())
 
     def test_nothing_to_report_prints_nothing(self):
         with captured_output() as out:

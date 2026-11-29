@@ -15,9 +15,11 @@ from git_p4son.sync_split_users import (
     sync_split_users_command,
     USER_PLACEHOLDER,
 )
+from git_p4son.jobs import failure_report
 from tests.helpers import (
-    save_config,
     captured_output,
+    report,
+    save_config,
     cli_args,
     start_patch,
     WorkspaceTestCase,
@@ -97,10 +99,10 @@ class TestResolveSplitUsers(unittest.TestCase):
     def test_p4_failure_is_shown_before_the_error(self, mock_user):
         mock_user.side_effect = RunError(
             'p4 info failed', stderr=['Connect to server failed'])
-        with captured_output() as out, \
-                self.assertRaisesRegex(CommandError, '--no-split'):
+        with self.assertRaisesRegex(CommandError, '--no-split') as raised:
             resolve_split_users([USER_PLACEHOLDER], '/ws')
-        self.assertEqual(out.getvalue(), 'Connect to server failed\n')
+        self.assertEqual(failure_report(raised.exception)['items'], [
+                         {'shape': 'items', 'label': 'p4 said', 'entries': ['Connect to server failed']}])
 
     def test_unknown_user_is_an_error(self, mock_user):
         mock_user.return_value = None
@@ -111,17 +113,20 @@ class TestResolveSplitUsers(unittest.TestCase):
 class TestSyncSplitUsersList(WorkspaceTestCase):
     def setUp(self):
         super().setUp()
-        self.mock_log = start_patch(self, 'git_p4son.sync_split_users.log')
         self.mock_user = start_patch(self, 'git_p4son.sync_split_users.get_p4_user',
                                      return_value='alice')
 
     def _run(self, action):
         args = cli_args(['sync-split-users'] + ([action] if action else []),
                         workspace_dir=self.ws)
-        return sync_split_users_command(args)
+        with captured_output() as out:
+            code = sync_split_users_command(args)
+        self.out = out.getvalue()
+        return code
 
     def _printed(self):
-        return [c.args[0] for c in self.mock_log.info.call_args_list]
+        lines = self.out.splitlines()
+        return [line.strip() for line in lines[lines.index('Configured:') + 1:] if line.startswith('  ')]
 
     def test_lists_users_in_order(self):
         set_split_users(self.ws, ['bob', 'carol'])
@@ -153,16 +158,14 @@ class TestSyncSplitUsersList(WorkspaceTestCase):
 
     def test_empty_list_prints_a_hint(self):
         self.assertEqual(self._run('list'), 0)
-        printed = self._printed()
-        self.assertEqual(len(printed), 1)
-        self.assertIn('sync-split-users add --me', printed[0])
+        self.assertIn(
+            '[ok] None configured. Add yourself with: git p4son sync-split-users add --me', self.out)
         self.mock_user.assert_not_called()
 
 
 class TestSyncSplitUsersAdd(WorkspaceTestCase):
     def setUp(self):
         super().setUp()
-        self.mock_log = start_patch(self, 'git_p4son.sync_split_users.log')
         # The server knows alice (spelled "Alice") and bob.
         self.mock_existing = start_patch(self, 'git_p4son.sync_split_users.get_existing_p4_users',
                                          side_effect=lambda names, _ws: [
@@ -172,7 +175,10 @@ class TestSyncSplitUsersAdd(WorkspaceTestCase):
     def _run(self, *names, me=False):
         args = cli_args(['sync-split-users', 'add', *names]
                         + (['--me'] if me else []), workspace_dir=self.ws)
-        return sync_split_users_command(args)
+        with captured_output() as out:
+            code = sync_split_users_command(args)
+        self.out = out.getvalue()
+        return code
 
     def test_keeps_the_comments_in_config_toml(self):
         self.write_config('# Team settings.\n[sync]\nsplit-users = []\n')
@@ -199,7 +205,8 @@ class TestSyncSplitUsersAdd(WorkspaceTestCase):
         set_split_users(self.ws, ['Alice'])
         self.assertEqual(self._run('alice', 'bob'), 0)
         self.assertEqual(get_split_users(self.ws), ['Alice', 'bob'])
-        self.mock_log.info.assert_any_call('Alice is already a split user')
+        self.assertIn(
+            'Already split users:\n  Alice\n[ok] Added bob\n', self.out)
 
     def test_repeated_names_are_added_once(self):
         self.assertEqual(self._run('bob', 'BOB', 'bob'), 0)
@@ -249,7 +256,6 @@ class TestSyncSplitUsersAdd(WorkspaceTestCase):
 class TestSyncSplitUsersDelete(WorkspaceTestCase):
     def setUp(self):
         super().setUp()
-        self.mock_log = start_patch(self, 'git_p4son.sync_split_users.log')
         self.mock_user = start_patch(self, 'git_p4son.sync_split_users.get_p4_user',
                                      return_value='Carol')
         set_split_users(self.ws, [USER_PLACEHOLDER, 'Alice', 'bob'])
@@ -257,7 +263,10 @@ class TestSyncSplitUsersDelete(WorkspaceTestCase):
     def _run(self, *names, me=False):
         args = cli_args(['sync-split-users', 'delete', *names]
                         + (['--me'] if me else []), workspace_dir=self.ws)
-        return sync_split_users_command(args)
+        with captured_output() as out:
+            code = sync_split_users_command(args)
+        self.out = out.getvalue()
+        return code
 
     def test_removes_users_keeping_the_rest_in_order(self):
         self.assertEqual(self._run('Alice'), 0)
@@ -266,7 +275,7 @@ class TestSyncSplitUsersDelete(WorkspaceTestCase):
     def test_match_is_case_insensitive(self):
         self.assertEqual(self._run('ALICE', 'Bob'), 0)
         self.assertEqual(get_split_users(self.ws), [USER_PLACEHOLDER])
-        self.mock_log.success.assert_any_call('Alice')
+        self.assertIn('[ok] Removed Alice, bob\n', self.out)
 
     def test_me_removes_the_placeholder(self):
         self.assertEqual(self._run(me=True), 0)
@@ -294,23 +303,23 @@ class TestSyncSplitUsersDelete(WorkspaceTestCase):
 
     def test_hints_at_me_when_naming_yourself(self):
         """The list holds $(user), not the name it resolves to."""
-        with self.assertRaisesRegex(CommandError, 'Not a split user: carol'):
+        with self.assertRaisesRegex(CommandError, 'Not a split user: carol') as raised:
             self._run('carol')
-        self.mock_log.info.assert_called_once_with(
-            '$(user) stands for Carol, remove it with --me')
+        self.assertEqual(report(raised.exception),
+                         'Not a split user: carol\n$(user) stands for Carol, remove it with --me')
 
     def test_no_hint_without_the_placeholder(self):
         set_split_users(self.ws, ['Alice'])
-        with self.assertRaises(CommandError):
+        with self.assertRaises(CommandError) as raised:
             self._run('carol')
-        self.mock_log.info.assert_not_called()
+        self.assertEqual(report(raised.exception), 'Not a split user: carol')
         self.mock_user.assert_not_called()
 
     def test_no_hint_when_p4_fails(self):
         self.mock_user.side_effect = RunError('p4 info failed')
-        with self.assertRaises(CommandError):
+        with self.assertRaises(CommandError) as raised:
             self._run('carol')
-        self.mock_log.info.assert_not_called()
+        self.assertEqual(report(raised.exception), 'Not a split user: carol')
 
     def test_nothing_given_is_an_error(self):
         with self.assertRaisesRegex(CommandError, 'Give one or more'):

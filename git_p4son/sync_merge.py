@@ -11,7 +11,9 @@ from .git import (
     find_base_commits, get_blob_oids, get_files_at_commits, get_tracked_files,
     merge_file,
 )
+from .jobs import Result, job, ok, report, run_job, show, warn
 from .log import log, plural
+from .report import Items
 from .perforce import (
     ClobberMode,
     P4SyncPreviewFile,
@@ -132,39 +134,40 @@ def stage_changed_files(refs: list[ChangedFileRef], pre_sync_head_commit: str, w
     return staged
 
 
-def _log_file_group(log_fn: Callable[[str], None], files: list[str], singular: str, plural_noun: str,
-                    text: str, workspace_dir: str | None = None) -> None:
-    """List a group's files if workspace_dir is given, then log how many there are."""
-    if not files:
-        return
-    if workspace_dir is not None:
-        for f in files:
-            log.info(workspace_path(f, workspace_dir))
-    log_fn(f'{plural(len(files), singular, plural_noun)} {text}')
+def _paths(label: str, files: Sequence[str], workspace_dir: str) -> Items:
+    return Items(label, [workspace_path(f, workspace_dir) for f in files])
 
 
-def _log_prepare_summary(result: WritableSyncFileSet, workspace_dir: str,
-                         clobber_mode: ClobberMode,
-                         unchanged_count: int = 0) -> None:
-    """Log what the writable-file classification found."""
-    log.heading('Sync preparation')
+def _prepare_summary(result: WritableSyncFileSet, workspace_dir: str, clobber_mode: ClobberMode,
+                     unchanged_count: int = 0) -> None:
+    """Show what the writable-file classification found: the files to merge, and those p4 won't sync."""
+    run_job('Sync preparation', lambda: _summary(
+        result, workspace_dir, clobber_mode, unchanged_count))
+
+
+def _summary(result: WritableSyncFileSet, workspace_dir: str, clobber_mode: ClobberMode,
+             unchanged_count: int) -> Result[None]:
+    found = []
     if unchanged_count:
-        label = 'file' if unchanged_count == 1 else 'files'
-        log.success(
-            f'{unchanged_count} writable {label} unchanged, '
-            'skipping merge')
-
-    _log_file_group(log.success, result.always_writable,
-                    'git-ignored file is', 'git-ignored files are',
-                    'always writable (+w), p4 syncs them normally')
-    _log_file_group(log.warning, [cf.filepath for cf in result.changed],
-                    'file has', 'files have',
-                    'local changes, will merge after sync', workspace_dir)
-
-    outcome = ('will be overwritten by p4 (clobber is enabled on the workspace)'
-               if clobber_mode is ClobberMode.CLOBBER else 'will not be synced')
-    _log_file_group(log.warning, result.ignored, 'git-ignored writable file', 'git-ignored writable files',
-                    outcome, workspace_dir)
+        found.append(f'{unchanged_count} writable {"file" if unchanged_count == 1 else "files"} unchanged, '
+                     'skipping merge')
+    if result.always_writable:
+        found.append(f'{plural(len(result.always_writable), "git-ignored file is", "git-ignored files are")} '
+                     'always writable (+w), p4 syncs them normally')
+    changed = [cf.filepath for cf in result.changed]
+    if changed:
+        label = f'{plural(len(changed), "file has", "files have")} local changes, will merge after sync'
+        show(_paths(label, changed, workspace_dir))
+        found.append(label)
+    if result.ignored:
+        outcome = ('will be overwritten by p4 (clobber is enabled on the workspace)'
+                   if clobber_mode is ClobberMode.CLOBBER else 'will not be synced')
+        label = (f'{plural(len(result.ignored), "git-ignored writable file", "git-ignored writable files")} '
+                 f'{outcome}')
+        show(_paths(label, result.ignored, workspace_dir))
+        found.append(label)
+    # A plan, not a problem: the merge and the files not synced are reported, and warned of, once they are done.
+    return ok('; '.join(found) or 'Nothing to merge')
 
 
 def prepare_writable_files(preview_files: list[P4SyncPreviewFile],
@@ -179,8 +182,32 @@ def prepare_writable_files(preview_files: list[P4SyncPreviewFile],
 
     changed_locally holds the repo-relative paths commits other than syncs changed, checked whatever their write bit."""
     result = WritableSyncFileSet()
+    writable, added_upstream = _detect_writable(
+        preview_files, workspace_dir, changed_locally)
+    if not writable:
+        return result
+    tracked, result.ignored = _split_tracked(writable, workspace_dir)
+    if result.ignored:
+        result.always_writable, result.ignored = _check_always_writable(result.ignored, added_upstream,
+                                                                        workspace_dir)
+    if not tracked:
+        _prepare_summary(result, workspace_dir, clobber_mode)
+        return result
+    metas, unchanged_count = _detect_modified(tracked, added_upstream, pre_sync_head_commit, workspace_dir,
+                                              clobber_mode)
+    # Pass 2: file types of the changed files. Pass 3: stage their content.
+    if metas:
+        binary = _find_file_types(metas, workspace_dir)
+        result.changed = _stage_for_merge(
+            metas, binary, pre_sync_head_commit, workspace_dir, temp_root, uses_crlf)
+    _prepare_summary(result, workspace_dir, clobber_mode, unchanged_count)
+    return result
 
-    log.heading('Detecting writable files')
+
+@job('Detecting writable files')
+def _detect_writable(preview_files: list[P4SyncPreviewFile], workspace_dir: str,
+                     changed_locally: AbstractSet[str]) -> Result[tuple[list[str], set[str]]]:
+    """The preview's files that are writable or changed locally, and those of them p4 adds."""
     writable = []
     added_upstream = set()
     for entry in preview_files:
@@ -189,39 +216,41 @@ def prepare_writable_files(preview_files: list[P4SyncPreviewFile],
             writable.append(entry.filepath)
             if entry.mode == 'add':
                 added_upstream.add(entry.filepath)
+    return ok(f'{len(writable)} of {plural(len(preview_files), "file")} writable or changed locally',
+              (writable, added_upstream))
 
-    log.success(
-        f'{len(writable)} of {plural(len(preview_files), "file")} writable or changed locally')
-    if not writable:
-        return result
 
-    log.heading('Splitting writable files into tracked and ignored')
+@job('Splitting writable files into tracked and ignored')
+def _split_tracked(writable: list[str], workspace_dir: str) -> Result[tuple[list[str], list[str]]]:
     # Split on tracking, not ignore patterns: a tracked file matching .gitignore must still sync.
     tracked_set = get_tracked_files(writable, workspace_dir)
     tracked = [f for f in writable if f in tracked_set]
-    result.ignored = [f for f in writable if f not in tracked_set]
-    log.success(f'{len(tracked)} tracked, {len(result.ignored)} ignored')
+    ignored = [f for f in writable if f not in tracked_set]
+    return ok(f'{len(tracked)} tracked, {len(ignored)} ignored', (tracked, ignored))
 
-    if result.ignored:
-        log.heading('Checking ignored files for the +w (always writable) type')
-        ignored_types = p4_head_types(result.ignored, workspace_dir)
-        ignored = []
-        for f in result.ignored:
-            head_type = ignored_types.get(f)
-            # p4 updates a +w file it has, writable or not, but adds none over a writable file on disk.
-            if head_type and is_always_writable_file_type(head_type) and f not in added_upstream:
-                result.always_writable.append(f)
-            else:
-                ignored.append(f)
-        result.ignored = ignored
-        log.success(f'{len(result.always_writable)} always writable (+w)')
 
-    if not tracked:
-        _log_prepare_summary(result, workspace_dir, clobber_mode)
-        return result
+@job('Checking ignored files for the +w (always writable) type')
+def _check_always_writable(ignored: list[str], added_upstream: set[str],
+                           workspace_dir: str) -> Result[tuple[list[str], list[str]]]:
+    """The ignored files p4 updates though writable, and the rest."""
+    ignored_types = p4_head_types(ignored, workspace_dir)
+    always_writable = []
+    rest = []
+    for f in ignored:
+        head_type = ignored_types.get(f)
+        # p4 updates a +w file it has, writable or not, but adds none over a writable file on disk.
+        if head_type and is_always_writable_file_type(head_type) and f not in added_upstream:
+            always_writable.append(f)
+        else:
+            rest.append(f)
+    return ok(f'{len(always_writable)} always writable (+w)', (always_writable, rest))
 
-    # Pass 1: find modified files by comparing blob OIDs, in batched git calls.
-    log.heading('Detecting modified tracked writable files')
+
+@job('Detecting modified tracked writable files')
+def _detect_modified(tracked: list[str], added_upstream: set[str], pre_sync_head_commit: str, workspace_dir: str,
+                     clobber_mode: ClobberMode) -> Result[tuple[list[ChangedFileRef], int]]:
+    """The tracked writable files with local changes, by comparing blob OIDs in batched git calls, and how many
+    are unchanged."""
     if clobber_mode is ClobberMode.NOCLOBBER:
         # noclobber refuses any writable file; the merge restores the modified ones.
         make_read_only(tracked)
@@ -267,27 +296,26 @@ def prepare_writable_files(preview_files: list[P4SyncPreviewFile],
             continue
 
         metas.append(ChangedFileRef(filepath=f, base_commit=base))
+    return ok(f'{len(metas)} changed, {unchanged_count} unchanged', (metas, unchanged_count))
 
-    log.success(f'{len(metas)} changed, {unchanged_count} unchanged')
 
-    # Pass 2: file types of the changed files. Pass 3: stage their content.
-    if metas:
-        log.heading('Finding file types (text/binary)')
-        head_types = p4_head_types(
-            [m.filepath for m in metas], workspace_dir)
-        binary = {m.filepath for m in metas
-                  if is_binary_file_type(head_types.get(m.filepath) or '')}
-        log.success(f'{len(metas) - len(binary)} text, {len(binary)} binary')
+@job('Finding file types (text/binary)')
+def _find_file_types(metas: list[ChangedFileRef], workspace_dir: str) -> Result[set[str]]:
+    """The changed files Perforce types as binary."""
+    head_types = p4_head_types([m.filepath for m in metas], workspace_dir)
+    binary = {m.filepath for m in metas if is_binary_file_type(
+        head_types.get(m.filepath) or '')}
+    return ok(f'{len(metas) - len(binary)} text, {len(binary)} binary', binary)
 
-        log.heading('Staging tracked changed files for post-sync merge')
-        result.changed = stage_changed_files(
-            [dataclasses.replace(m, is_binary=m.filepath in binary)
-             for m in metas],
-            pre_sync_head_commit, workspace_dir, temp_root, uses_crlf)
-        log.success(f'{plural(len(metas), "file")} staged')
 
-    _log_prepare_summary(result, workspace_dir, clobber_mode, unchanged_count)
-    return result
+@job('Staging tracked changed files for post-sync merge')
+def _stage_for_merge(metas: list[ChangedFileRef], binary: set[str], pre_sync_head_commit: str, workspace_dir: str,
+                     temp_root: str, uses_crlf: bool) -> Result[list[ChangedFile]]:
+    staged = stage_changed_files(
+        [dataclasses.replace(m, is_binary=m.filepath in binary)
+         for m in metas],
+        pre_sync_head_commit, workspace_dir, temp_root, uses_crlf)
+    return ok(f'{plural(len(metas), "file")} staged', staged)
 
 
 def _empty_base(temp_root: str) -> str:
@@ -351,16 +379,15 @@ def merge_changed_files(changed_files: list[ChangedFile], workspace_dir: str, te
     if not changed_files and not merged_before:
         return
 
-    log.heading('Merging local changes')
-
-    merged: list[tuple[str, str | None]] = [*(merged_before or [])]
-    for cf in changed_files:
-        outcome = _merge_back(cf, workspace_dir, temp_root, uses_crlf)
-        merged.append((cf.filepath, outcome))
-        if on_merged is not None:
-            on_merged(cf.filepath, outcome)
-
-    _report_outcomes(_by_outcome(merged, workspace_dir), workspace_dir)
+    def merge() -> Result[None]:
+        merged: list[tuple[str, str | None]] = [*(merged_before or [])]
+        for cf in changed_files:
+            outcome = _merge_back(cf, workspace_dir, temp_root, uses_crlf)
+            merged.append((cf.filepath, outcome))
+            if on_merged is not None:
+                on_merged(cf.filepath, outcome)
+        return _report_outcomes(_by_outcome(merged, workspace_dir), workspace_dir)
+    run_job('Merging local changes', merge)
 
 
 def _by_outcome(merged: Sequence[tuple[str, str | None]], workspace_dir: str) -> dict[str | None, list[str]]:
@@ -395,18 +422,19 @@ _OUTCOMES = {
 }
 
 
-def _report_outcomes(outcomes: dict[str | None, list[str]], workspace_dir: str) -> None:
-    """Log the merged files under their outcomes, then what to do next."""
+def _report_outcomes(outcomes: dict[str | None, list[str]], workspace_dir: str) -> Result[None]:
+    """Show the merged files under their outcomes, those to look at again in the run's report, and end with what to
+    do next."""
     for outcome, (singular, plural_noun, text) in _OUTCOMES.items():
-        _log_file_group(log.success if outcome == 'clean' else log.warning, outcomes.get(outcome, []), singular,
-                        plural_noun, text, workspace_dir)
+        files = outcomes.get(outcome, [])
+        if files:
+            (show if outcome == 'clean' else report)(
+                _paths(f'{plural(len(files), singular, plural_noun)} {text}', files, workspace_dir))
     if not any(outcomes.get(outcome) for outcome in _OUTCOMES):
-        return
+        return ok('Nothing to merge')
     if outcomes.get('conflicts') or outcomes.get('added-both'):
-        log.warning(
-            'Manually review changes, resolve conflicts and commit when ready')
-    else:
-        log.warning('Manually review changes and commit when ready')
+        return warn('Manually review changes, resolve conflicts and commit when ready')
+    return warn('Manually review changes and commit when ready')
 
 
 @dataclass(frozen=True)
@@ -471,13 +499,16 @@ def merge_intersync_changes(changes: Sequence[IntersyncChange], workspace_dir: s
     merged_before holds the (path, outcome) of the changes an interrupted run merged back, reported with these."""
     if not changes and not merged_before:
         return
-    log.heading('Merging the changes made while the sync was interrupted')
-    merged: list[tuple[str, str | None]] = [*(merged_before or [])]
-    for change in changes:
-        outcome = _merge_intersync(change, workspace_dir, temp_root, uses_crlf)
-        merged.append((change.filepath, outcome))
-        on_merged(change.filepath, outcome)
-    _report_outcomes(_by_outcome(merged, workspace_dir), workspace_dir)
+
+    def merge() -> Result[None]:
+        merged: list[tuple[str, str | None]] = [*(merged_before or [])]
+        for change in changes:
+            outcome = _merge_intersync(
+                change, workspace_dir, temp_root, uses_crlf)
+            merged.append((change.filepath, outcome))
+            on_merged(change.filepath, outcome)
+        return _report_outcomes(_by_outcome(merged, workspace_dir), workspace_dir)
+    run_job('Merging the changes made while the sync was interrupted', merge)
 
 
 def report_not_synced(preps: list[WritableSyncFileSet],
@@ -490,7 +521,9 @@ def report_not_synced(preps: list[WritableSyncFileSet],
         heading, outcome = 'Git-ignored writable files overwritten by p4 (clobber enabled)', 'overwritten'
     else:
         heading, outcome = 'Files not synced (git-ignored and writable)', 'not synced'
-    log.heading(heading)
-    for f in files:
-        log.info(workspace_path(f, workspace_dir))
-    log.warning(f'{plural(len(files), "file")} {outcome}')
+
+    def body() -> Result[None]:
+        report(
+            _paths(f'{outcome[0].upper()}{outcome[1:]}', files, workspace_dir))
+        return warn(f'{plural(len(files), "file")} {outcome}')
+    run_job(heading, body)

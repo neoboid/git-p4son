@@ -2,42 +2,23 @@
 
 import argparse
 import shlex
-from dataclasses import replace
+from dataclasses import dataclass, replace
+
 from .changelist_store import Record, Review, find_record, find_review, load_changelist_alias, update_record
 from .common import CommandError
 from .git import get_head_subject
 from .included import Plan, catch_up_subject, included_count, plan_update, resolve_recorded_base
 from .lib import check_at_latest_revision, check_own_pending, edit_and_shelve, update_changelist
+from .jobs import Job, Result, job, ok, warn, workspace
 from .log import log, plural
 from .words import command
-from .per_commit import message_args, run_per_commit
+from .per_commit import PerCommitJob, StepJob, message_args
 from .review_tools import push_review, review_tool_config, runs_command, shelf_delay
-
-
-def _step(changelist: str, args: argparse.Namespace) -> list[str]:
-    """The update step for every commit; run_per_commit gives the first one the message."""
-    flags = [flag for flag, on in (
-        ('--no-commit-list', args.no_commit_list),
-        ('--no-edit', args.no_edit),
-        ('--shelve', args.shelve),
-        ('--ignore-out-of-date', args.ignore_out_of_date)) if on]
-    return ['update', changelist, *flags]
 
 
 def _shelf_delay(review: Review | None) -> int | None:
     """Seconds to sleep between the shelves of the CL whose review an alias records as review."""
     return shelf_delay(None if review is None else review.tool)
-
-
-def _update_per_commit(changelist: str, plan: Plan | None, review: Review | None, args: argparse.Namespace) -> None:
-    """Update the changelist once per commit it doesn't include yet, or since the base branch without a record."""
-    # Steps name the changelist by number, as resolved once here. With a record they get no -b, so each opens files
-    # from the record's base: a diff from the last included commit would replay earlier steps' changes against p4.
-    run_per_commit(_step(changelist, args), None, args.base_branch if plan is None else plan.after,
-                   args.workspace_dir, args.backend, sleep=_shelf_delay(
-                       review) if args.shelve else None,
-                   dry_run=args.dry_run, message=args.message, message_file=args.file,
-                   base_to='every step' if plan is None else 'no step')
 
 
 def _check_per_commit(changelist: str, no_edit: bool) -> None:
@@ -55,55 +36,15 @@ def _check_anything_new(plan: Plan, changelist: str) -> None:
                            f'since {plan.current.base}.')
 
 
-def _warn_dropped(plan: Plan, changelist: str) -> None:
-    """Warn about the commits the CL included that are gone from the branch, whose patches stay in the review."""
+def _dropped_warning(plan: Plan, changelist: str) -> str | None:
+    """The warning about the commits the CL included that are gone from the branch, whose patches stay in the review."""
     if not plan.dropped:
-        return
+        return None
     positions = ', '.join(str(position) for position in plan.dropped)
-    log.warning(f'Gone from the branch, dropped or squashed into another, of the '
-                f'{plural(included_count(plan.current), "commit")} CL {changelist} included: number {positions}. '
-                'The review keeps their patches. To undo a shelved commit, revert it in a new commit rather than '
-                'dropping it.')
-
-
-def _catch_up(plan: Plan, args: argparse.Namespace, workspace_dir: str) -> bool:
-    """Insert the empty commit that gives a moved base its own patch, if the CL's shelf needs one; True if it did.
-
-    A dry run only says what it would insert. The record then has the moved base, so the steps of a loop that shelves
-    don't catch up again, and the catch-up, so a rerun after a failed shelve still shelves it alone."""
-    log.heading('Catching up with the base')
-    subject = catch_up_subject(plan, workspace_dir, args.backend.revision)
-    if subject is None:
-        log.success('Not needed')
-        return False
-    after = get_head_subject(workspace_dir, plan.after)
-    if args.dry_run:
-        log.success(
-            f'Would insert "{subject}" after "{after}", as the base moved since the last shelve.')
-        return False
-    commit: str = args.backend.insert_empty_after(plan.after, subject)
-    update_record(plan.alias, replace(plan.kept, base_commit=plan.start,
-                                      catch_up=args.backend.commit_identities([commit])[0]), workspace_dir)
-    log.success(f'Inserted "{subject}" after "{after}"')
-    return True
-
-
-def _shelve_twice(plan: Plan, catch_up: str, changelist: str, review: Review | None, args: argparse.Namespace,
-                  workspace_dir: str) -> None:
-    """Shelve at the catch-up, then at the tip, so the catch-up is a patch of its own, before the new commits'."""
-    rerun = shlex.join([*command().split(), *_step(changelist, args),
-                       *message_args(args.message, args.file)])
-    try:
-        run_per_commit(_step(changelist, args), None, plan.after, workspace_dir, args.backend,
-                       sleep=_shelf_delay(review), dry_run=False, message=args.message,
-                       message_file=args.file,
-                       resumable=lambda: None,
-                       only=[catch_up, args.backend.revision],
-                       base_to='no step')
-    except CommandError as error:
-        # The record keeps the catch-up until it is included, so the same command finishes either step.
-        error.add_note(f'After fixing the problem, run "{rerun}" again.')
-        raise
+    return (f'Gone from the branch, dropped or squashed into another, of the '
+            f'{plural(included_count(plan.current), "commit")} CL {changelist} included: number {positions}. '
+            'The review keeps their patches. To undo a shelved commit, revert it in a new commit rather than '
+            'dropping it.')
 
 
 def _new_commits(plan: Plan | None, no_edit: bool) -> list[str] | None:
@@ -113,115 +54,255 @@ def _new_commits(plan: Plan | None, no_edit: bool) -> list[str] | None:
     return [] if no_edit else plan.subjects
 
 
-def _plan(record: Record, alias: str, changelist: str, given: tuple[str, str] | None, args: argparse.Namespace,
-          revision: str) -> Plan:
-    """plan_update from the record's checked base, under a heading closed by how many commits the CL still includes and
-    how many are new."""
-    log.heading(f'Planning the update of CL {changelist}')
-    base = resolve_recorded_base(
-        record, alias, changelist, given, args.backend, args.workspace_dir)
-    if _checks_base(args):
-        args.backend.check_base(
-            base.commit, base.record.base, recorded=base.replaced_by is None)
-    plan = plan_update(base, alias, changelist,
-                       args.backend, args.workspace_dir, revision)
-    included = plural(included_count(plan.kept), 'commit') + \
-        (' still' if plan.dropped else '')
-    left = ', left for an update without --no-edit' if args.no_edit and plan.subjects else ''
-    log.success(f'{included} included, {len(plan.subjects)} new{left}')
-    return plan
+@dataclass(frozen=True)
+class UpdateJob(Job[None]):
+    """Update an existing changelist from the git change: the update command, as a job of its options.
+
+    base_branch is resolved, by the backend, and base_given as typed, for messages."""
+    changelist: str
+    base_branch: str | None = None
+    base_given: str | None = None
+    message: str | None = None
+    message_file: str | None = None
+    no_commit_list: bool = False
+    no_edit: bool = False
+    shelve: bool = False
+    ignore_out_of_date: bool = False
+    per_commit: bool = False
+    # An update a per-commit run starts for one of its commits, which leaves the run's checks to the run.
+    per_commit_step: bool = False
+    dry_run: bool = False
+
+    @classmethod
+    def from_args(cls, args: argparse.Namespace) -> 'UpdateJob':
+        return cls(args.changelist, args.base_branch,
+                   getattr(
+                       args, 'base_given', None), args.message, args.file, args.no_commit_list, args.no_edit,
+                   args.shelve, args.ignore_out_of_date, args.per_commit, dry_run=args.dry_run)
+
+    @property
+    def title(self) -> str:
+        return f'Update CL {self.changelist}' if self.changelist.isdigit() else f'Update {self.changelist}'
+
+    @property
+    def checks_base(self) -> bool:
+        """Whether update checks its base, as cli does for new's: once, where files are opened."""
+        # --per-commit checks out each commit, which needs a clean workspace, as opening files does.
+        return not self.per_commit_step and (not self.no_edit or self.per_commit)
+
+    @property
+    def skips_latest_check(self) -> bool:
+        return self.ignore_out_of_date or self.per_commit_step
+
+    def step(self, changelist: str) -> StepJob:
+        """The update a per-commit run starts for each commit, with its base and message."""
+        return lambda number, base, message: replace(
+            self, changelist=changelist, base_branch=base, base_given=base, message=message, message_file=None,
+            per_commit=False, per_commit_step=True, dry_run=False)
+
+    def command_line(self, changelist: str) -> list[str]:
+        """The update for every commit, as a command line, for the hints that resume or rerun it."""
+        flags = [flag for flag, on in (
+            ('--no-commit-list', self.no_commit_list),
+            ('--no-edit', self.no_edit),
+            ('--shelve', self.shelve),
+            ('--ignore-out-of-date', self.ignore_out_of_date)) if on]
+        return ['update', changelist, *flags]
+
+    def run(self) -> Result[None]:
+        workspace_dir, backend = workspace().dir, workspace().backend
+        changelist = self.changelist if self.changelist.isdigit(
+        ) else resolve_alias(self.changelist, workspace_dir)
+        # A per-commit run checks once, before its steps.
+        if not self.per_commit_step:
+            check_pending(changelist, workspace_dir)
+
+        revision = backend.revision
+        review = find_review(changelist, workspace_dir)
+        if self.shelve and review is not None and runs_command(review.tool):
+            review_tool_config(review.tool, workspace_dir)
+        found = find_record(changelist, workspace_dir)
+        plan = None
+        base_branch = self.base_branch
+        given = None if self.base_given is None or base_branch is None else (
+            self.base_given, base_branch)
+        if found is None:
+            assert base_branch is not None, 'without a record, the command line gives the base'
+            if self.checks_base:
+                check_base(base_branch, self.base_given or base_branch)
+            if self.shelve:
+                check_at_latest_revision(workspace_dir, None if self.no_edit else base_branch, changelist, revision,
+                                         skip=self.skips_latest_check)
+        else:
+            plan = PlanJob(
+                self, found[1], found[0], changelist, given, revision, report_dropped=True)()
+            if self.per_commit:
+                # Recorded now: the steps, each planning on its own from the record, find a -b that replaced a lost
+                # base, and neither they nor a refused run warn about dropped commits again.
+                if (plan.dropped or plan.current.base != found[1].base) and not self.dry_run:
+                    update_record(plan.alias, plan.kept, workspace_dir)
+                _check_per_commit(changelist, self.no_edit)
+            if self.shelve:
+                check_at_latest_revision(workspace_dir, None if self.no_edit else plan.start, changelist, revision,
+                                         skip=self.skips_latest_check)
+            if self.shelve and not self.no_edit:
+                if CatchUpJob(self, plan)():
+                    revision = backend.revision
+                    alias, record = find_record(
+                        changelist, workspace_dir) or found
+                    plan = PlanJob(self, record, alias,
+                                   changelist, given, revision)()
+                if plan.catch_up is not None and not self.per_commit and len(plan.subjects) > 1:
+                    self._shelve_twice(plan, plan.catch_up, changelist, review)
+                    return ok(f'Shelved CL {changelist} at the catch-up, then at the tip')
+            if self.per_commit:
+                _check_anything_new(plan, changelist)
+            base_branch = plan.start
+        assert base_branch is not None
+
+        if self.per_commit:
+            self._per_commit(changelist, base_branch, plan, review)()
+            return ok(f'Updated CL {changelist} once per commit')
+
+        if self.message is not None or not self.no_commit_list:
+            update_description(self, changelist, base_branch, revision, plan)
+
+        edit_and_shelve(changelist, base_branch, workspace_dir, edit=not self.no_edit, shelve=self.shelve,
+                        dry_run=self.dry_run, revision=revision)
+        if self.shelve and review is not None and runs_command(review.tool):
+            push_review(review.alias, review.tool, changelist, first=not review.started,
+                        workspace_dir=workspace_dir, dry_run=self.dry_run)
+        # Without their files opened, the new commits stay uncounted, for the next update to include.
+        if plan is not None and not self.dry_run and not self.no_edit:
+            # base_commit is the base of the last shelve, which a catch-up is measured from.
+            shelved = plan.next if self.shelve else replace(
+                plan.next, base_commit=plan.current.base_commit)
+            update_record(plan.alias, shelved, workspace_dir)
+        if self.dry_run:
+            return ok(f'Would update CL {changelist}', changelist=changelist)
+        return ok(f'Updated CL {changelist}', changelist=changelist, shelved=self.shelve)
+
+    def _per_commit(self, changelist: str, base_branch: str, plan: Plan | None,
+                    review: Review | None) -> PerCommitJob:
+        """Update the changelist once per commit it doesn't include yet, or since the base branch without a record."""
+        step = self.command_line(changelist)
+        # Steps name the changelist by number, as resolved once here. With a record they get no -b, so each opens
+        # files from the record's base: a diff from the last included commit would replay earlier steps' changes.
+        return PerCommitJob(
+            f'Updating CL {changelist} once per commit', self.step(changelist),
+            base_branch if plan is None else plan.after,
+            sleep=_shelf_delay(review) if self.shelve else None, dry_run=self.dry_run,
+            first=step, rest=step, message=self.message, message_file=self.message_file,
+            base_to='every step' if plan is None else 'no step')
+
+    def _shelve_twice(self, plan: Plan, catch_up: str, changelist: str, review: Review | None) -> None:
+        """Shelve at the catch-up, then at the tip, so the catch-up is a patch of its own, before the new commits'."""
+        step = self.command_line(changelist)
+        rerun = shlex.join(
+            [*command().split(), *step, *message_args(self.message, self.message_file)])
+        try:
+            PerCommitJob(f'Shelving CL {changelist} twice', self.step(changelist), plan.after,
+                         sleep=_shelf_delay(review), dry_run=False,
+                         first=step, rest=step, message=self.message, resumable=lambda: None,
+                         only=[catch_up, workspace().backend.revision], base_to='no step')()
+        except CommandError as error:
+            # The record keeps the catch-up until it is included, so the same command finishes either step.
+            error.add_note(f'After fixing the problem, run "{rerun}" again.')
+            raise
 
 
-def _checks_base(args: argparse.Namespace) -> bool:
-    """Whether update checks its base, as cli does for new's: once, where files are opened."""
-    return not args.per_commit_step and args.needs_clean(args)
+@job('Resolving alias')
+def resolve_alias(alias: str, workspace_dir: str) -> Result[str]:
+    changelist = load_changelist_alias(alias, workspace_dir)
+    return ok(f'{alias} -> CL {changelist}', changelist, changelist=changelist)
+
+
+@job('Checking CL {changelist}')
+def check_pending(changelist: str, workspace_dir: str) -> Result[None]:
+    check_own_pending(changelist, workspace_dir)
+    return ok('Pending, yours and on this client')
+
+
+@job('Checking the base {name}')
+def check_base(base_branch: str, name: str) -> Result[None]:
+    workspace().backend.check_base(base_branch, name)
+    return ok('Below the change, and on the sync branch or above it')
+
+
+@job('Updating description for CL {changelist}')
+def update_description(update: UpdateJob, changelist: str, base_branch: str, revision: str,
+                       plan: Plan | None) -> Result[None]:
+    update_changelist(changelist, base_branch, workspace().dir, dry_run=update.dry_run,
+                      message=update.message, commit_list=not update.no_commit_list,
+                      revision=revision, new_commits=_new_commits(plan, update.no_edit))
+    return ok(f'Would update CL {changelist} with this description' if update.dry_run
+              else f'Updated CL {changelist}')
+
+
+@dataclass(frozen=True)
+class PlanJob(Job[Plan]):
+    """plan_update from the record's checked base, closed by how many commits the CL still includes and how many are
+    new, as a warning when some it included are gone."""
+    update: UpdateJob
+    record: Record
+    alias: str
+    changelist: str
+    given: tuple[str, str] | None
+    revision: str
+    report_dropped: bool = False
+
+    @property
+    def title(self) -> str:
+        return f'Planning the update of CL {self.changelist}'
+
+    def run(self) -> Result[Plan]:
+        update, (workspace_dir,
+                 backend) = self.update, (workspace().dir, workspace().backend)
+        base = resolve_recorded_base(
+            self.record, self.alias, self.changelist, self.given, backend, workspace_dir)
+        if update.checks_base:
+            backend.check_base(
+                base.commit, base.record.base, recorded=base.replaced_by is None)
+        plan = plan_update(base, self.alias, self.changelist,
+                           backend, workspace_dir, self.revision)
+        included = plural(included_count(plan.kept), 'commit') + \
+            (' still' if plan.dropped else '')
+        left = ', left for an update without --no-edit' if update.no_edit and plan.subjects else ''
+        summary = f'{included} included, {len(plan.subjects)} new{left}'
+        dropped = _dropped_warning(
+            plan, self.changelist) if self.report_dropped else None
+        if dropped is not None:
+            log.info(dropped)
+            return warn(summary, plan, new=plan.subjects, dropped=plan.dropped)
+        return ok(summary, plan, new=plan.subjects)
+
+
+@dataclass(frozen=True)
+class CatchUpJob(Job[bool]):
+    """Insert the empty commit that gives a moved base its own patch, if the CL's shelf needs one; True if it did.
+
+    A dry run only says what it would insert. The record then has the moved base, so the steps of a loop that shelves
+    don't catch up again, and the catch-up, so a rerun after a failed shelve still shelves it alone."""
+    update: UpdateJob
+    plan: Plan
+    title = 'Catching up with the base'
+
+    def run(self) -> Result[bool]:
+        plan, update = self.plan, self.update
+        workspace_dir, backend = workspace().dir, workspace().backend
+        subject = catch_up_subject(plan, workspace_dir, backend.revision)
+        if subject is None:
+            return ok('Not needed', False)
+        after = get_head_subject(workspace_dir, plan.after)
+        if update.dry_run:
+            return ok(f'Would insert "{subject}" after "{after}", as the base moved since the last shelve.', False)
+        commit: str = backend.insert_empty_after(plan.after, subject)
+        update_record(plan.alias, replace(plan.kept, base_commit=plan.start,
+                                          catch_up=backend.commit_identities([commit])[0]), workspace_dir)
+        return ok(f'Inserted "{subject}" after "{after}"', True, commit=commit)
 
 
 def update_command(args: argparse.Namespace) -> int:
     """Execute the update command."""
-    workspace_dir = args.workspace_dir
-
-    if args.changelist.isdigit():
-        changelist = args.changelist
-    else:
-        log.heading('Resolving alias')
-        changelist = load_changelist_alias(args.changelist, workspace_dir)
-        log.success(f'{args.changelist} -> CL {changelist}')
-    # A per-commit run checks once, before its steps.
-    if not args.per_commit_step:
-        log.heading(f'Checking CL {changelist}')
-        check_own_pending(changelist, workspace_dir)
-        log.success('Pending, yours and on this client')
-
-    revision = args.backend.revision
-    review = find_review(changelist, workspace_dir)
-    if args.shelve and review is not None and runs_command(review.tool):
-        review_tool_config(review.tool, workspace_dir)
-    found = find_record(changelist, workspace_dir)
-    plan = None
-    # As typed for messages, and resolved by the backend, as a jj revision means nothing to git.
-    given = None if args.base_given is None else (
-        args.base_given, args.base_branch)
-    if found is None:
-        if _checks_base(args):
-            name = args.base_given or args.base_branch
-            log.heading(f'Checking the base {name}')
-            args.backend.check_base(args.base_branch, name)
-            log.success('Below the change, and on the sync branch or above it')
-        if args.shelve:
-            check_at_latest_revision(
-                args.workspace_dir, None if args.no_edit else args.base_branch, changelist, revision,
-                skip=args.ignore_out_of_date or args.per_commit_step)
-    else:
-        plan = _plan(found[1], found[0], changelist, given, args, revision)
-        _warn_dropped(plan, changelist)
-        if args.per_commit:
-            # Recorded now: the steps, each planning on its own from the record, find a -b that replaced a lost base,
-            # and neither they nor a refused run warn about dropped commits again.
-            if (plan.dropped or plan.current.base != found[1].base) and not args.dry_run:
-                update_record(plan.alias, plan.kept, workspace_dir)
-            _check_per_commit(changelist, args.no_edit)
-        if args.shelve:
-            check_at_latest_revision(
-                args.workspace_dir, None if args.no_edit else plan.start, changelist, revision,
-                skip=args.ignore_out_of_date or args.per_commit_step)
-        if args.shelve and not args.no_edit:
-            if _catch_up(plan, args, workspace_dir):
-                revision = args.backend.revision
-                alias, record = find_record(changelist, workspace_dir) or found
-                plan = _plan(record, alias, changelist,
-                             given, args, revision)
-            if plan.catch_up is not None and not args.per_commit and len(plan.subjects) > 1:
-                _shelve_twice(plan, plan.catch_up, changelist,
-                              review, args, workspace_dir)
-                return 0
-        if args.per_commit:
-            _check_anything_new(plan, changelist)
-        args.base_branch = plan.start
-
-    if args.per_commit:
-        _update_per_commit(changelist, plan, review, args)
-        return 0
-
-    if args.message is not None or not args.no_commit_list:
-        log.heading(f'Updating description for CL {changelist}')
-        update_changelist(
-            changelist, args.base_branch, workspace_dir, dry_run=args.dry_run,
-            message=args.message, commit_list=not args.no_commit_list,
-            revision=revision, new_commits=_new_commits(plan, args.no_edit))
-        log.success(f'Would update CL {changelist} with this description'
-                    if args.dry_run else f'Updated CL {changelist}')
-
-    edit_and_shelve(changelist, args.base_branch, workspace_dir,
-                    edit=not args.no_edit, shelve=args.shelve,
-                    dry_run=args.dry_run, revision=revision)
-    if args.shelve and review is not None and runs_command(review.tool):
-        push_review(review.alias, review.tool, changelist, first=not review.started, workspace_dir=workspace_dir,
-                    dry_run=args.dry_run)
-    # Without their files opened, the new commits stay uncounted, for the next update to include.
-    if plan is not None and not args.dry_run and not args.no_edit:
-        # base_commit is the base of the last shelve, which a catch-up is measured from.
-        shelved = plan.next if args.shelve else replace(
-            plan.next, base_commit=plan.current.base_commit)
-        update_record(plan.alias, shelved, workspace_dir)
+    UpdateJob.from_args(args)()
     return 0

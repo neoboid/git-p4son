@@ -40,10 +40,6 @@ jobs:
           - os: ubuntu-latest
             python-version: '3.11'
             jj: floor
-    # Without jj, or a shell the completion hooks are tested in, those tests would be skipped; here they fail instead.
-    env:
-      GIT_P4SON_REQUIRE_JJ: 1
-      GIT_P4SON_REQUIRE_SHELLS: ${{ matrix.os == 'windows-latest' && 'pwsh' || 'bash zsh pwsh' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -58,7 +54,10 @@ jobs:
       - if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get install -y zsh
       - run: pip install -e . && pip install pytest pytest-xdist
-      - run: python -m pytest tests/ -n auto --maxprocesses 8
+      # Without jj, or a shell the completion hooks are tested in, those tests would be skipped; here they fail instead.
+      - run: >-
+          python -m pytest tests/ -n auto --maxprocesses 8 --require jj --require pwsh
+          ${{ matrix.os != 'windows-latest' && '--require bash --require zsh' || '' }}
 
   # One Python is enough: python_version in pyproject.toml makes the result the same on every Python.
   typecheck:

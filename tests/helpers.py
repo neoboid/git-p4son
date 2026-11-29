@@ -152,23 +152,23 @@ _COMMIT_SECONDS = itertools.count(1_760_000_000)
 _GitRepoTest = TypeVar('_GitRepoTest', bound='GitRepoTestCase')
 
 
-def _requires(name: str, required: bool) -> Callable[[_TestClass], _TestClass]:
-    """Skip a test class when the program name is not installed, unless required, as CI requires it, to fail instead."""
+# The programs some tests need, and the ones this run requires, which pytest's --require names (conftest.py).
+TOOLS = ('jj', 'bash', 'zsh', 'pwsh')
+REQUIRED: set[str] = set()
+
+
+def requires(name: str) -> Callable[[_TestClass], _TestClass]:
+    """Skip a test class when the program name is not installed, unless the run requires it, to fail instead."""
+    assert name in TOOLS
+
     def decorate(test_class: _TestClass) -> _TestClass:
-        if shutil.which(name) or required:
+        if shutil.which(name) or name in REQUIRED:
             return test_class
         return unittest.skip(f'{name} is not installed')(test_class)
     return decorate
 
 
-def requires_jj(test_class: _TestClass) -> _TestClass:
-    """Skip test_class when jj is not installed, unless GIT_P4SON_REQUIRE_JJ is set."""
-    return _requires('jj', bool(os.environ.get('GIT_P4SON_REQUIRE_JJ')))(test_class)
-
-
-def requires_shell(name: str) -> Callable[[_TestClass], _TestClass]:
-    """Skip a test class when the shell is not installed, unless GIT_P4SON_REQUIRE_SHELLS names it."""
-    return _requires(name, name in os.environ.get('GIT_P4SON_REQUIRE_SHELLS', '').split())
+requires_jj = requires('jj')
 
 
 def recorded(changelist: str, workspace_dir: str) -> Record:

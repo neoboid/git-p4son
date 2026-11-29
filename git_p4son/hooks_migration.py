@@ -63,10 +63,8 @@ def _named(config: dict[str, Any], hook: str, workspace_dir: str) -> set[str]:
     return {os.path.normcase(os.path.normpath(os.path.join(workspace_dir, argument))) for argument in arguments}
 
 
-def _check_no_hook_files(config: dict[str, Any], workspace_dir: str) -> None:
-    """Raise CommandError, after printing the [hooks] lines that run them, for hook files no command names.
-
-    A file that never ran as a hook, such as an editor's backup, is only warned about."""
+def _old_hook_files(config: dict[str, Any], workspace_dir: str) -> tuple[dict[str, list[list[str]]], list[str]]:
+    """The commands that ran the hook files no command names, by hook, and the files among them that never ran."""
     runners = _runners(config)
     commands: dict[str, list[list[str]]] = {}
     never_ran: list[str] = []
@@ -84,6 +82,14 @@ def _check_no_hook_files(config: dict[str, Any], workspace_dir: str) -> None:
                 never_ran.append(relative)
             else:
                 commands.setdefault(hook, []).append(command)
+    return commands, never_ran
+
+
+def _check_no_hook_files(config: dict[str, Any], workspace_dir: str) -> None:
+    """Raise CommandError, after printing the [hooks] lines that run them, for hook files no command names.
+
+    A file that never ran as a hook, such as an editor's backup, is only warned about."""
+    commands, never_ran = _old_hook_files(config, workspace_dir)
     if never_ran or commands:
         log.heading('Checking for old hook files')
     if not commands:

@@ -451,8 +451,8 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
 
 ## Output and jobs
 
-Output is kept apart from the logic: a job says what happened as data, and the frontend, the terminal, decides how it
-looks. The flow is job -> `log` call -> event in the job tree -> each sink.
+Output is kept apart from the logic: a job says what happened as data, and the frontends, the terminal, JSON lines
+and the log file, decide how it looks. The flow is job -> `log` call -> event in the job tree -> each sink.
 
 - **`jobs.py`** - Jobs. A job is anything callable that returns a `Result`, run by `run_job` under the current job: a
   function made one with `@job('Title {arg}')`, whose title fills in its arguments, a `Job` subclass, often a frozen
@@ -472,15 +472,16 @@ looks. The flow is job -> `log` call -> event in the job tree -> each sink.
   job, parent, depth, time and data) to every sink in order: `job_start` and `job_end`, `command` and `command_end`,
   `status`, `info`, `error`, `item`, `file`, `output`, `stdin`, `elapsed`, `question` and `answer`, and `workspace`. It
   records each job's shape: a leaf runs commands, a composite starts jobs. A job that does both, or raises a new error
-  for a failure a job it started reported, is a violation, an event the terminal leaves out, as a real run should not
+  for a failure a job it started reported, is a violation, an event only the log file records, as a real run should not
   stop over the shape of its output. `Tree.strict`, which `tests/__init__.py` sets for every test run, raises it as
   `JobShapeError` instead.
 
 - **`log.py`** - The `log` singleton, through which all user-facing output goes, but for a command's result, such as
   `alias show`'s changelist or `list-changes`' list, which is printed directly, so `log.quiet` leaves it: warning and
   error lines, info lines, file changes, command lines with a spinner and their results, child process output and
-  elapsed times, each an event in the current job. `set_output` picks the terminal's renderer. `log.quiet()` scopes
-  quiet mode, which silences the terminal, to a block; the events are still sent, marked quiet. `plural` formats counts.
+  elapsed times, each an event in the current job. `set_output` picks the terminal's renderer, and `open_log_file`
+  starts the log file, which `cli` leaves out when `core.log` is false. `log.quiet()` scopes quiet mode, which silences
+  the terminal, to a block; the log file still gets the events, marked quiet. `plural` formats counts.
 
 - **`render.py`** - The sinks. `TerminalRenderer` draws the events flat, as git-p4son always has, a job that started
   others getting a second heading for its result, or as a tree indented by depth (`--output tree`), with a spinner on an
@@ -488,7 +489,9 @@ looks. The flow is job -> `log` call -> event in the job tree -> each sink.
   and every warning, or, on stderr, the failure, with what was done before it, the job stack and the items each job
   attached, the error and the advice under `Next:`. Writes to stderr flush stdout first, so merged streams keep their
   order. `JsonLinesRenderer` (`--output json`) writes each event as a JSON object, leaving out what commands printed,
-  and answers no question, so an agent answers up front by the question's key.
+  and answers no question, so an agent answers up front by the question's key. `FileLog` writes every event, quiet ones
+  and up to the last 500 lines of each command's output included, to `.git-p4son/logs/<time>-<pid>-<command>.jsonl`,
+  holding the events until the workspace is known and keeping the newest 50 files.
 
 - **`report.py`** - Report items, what a job tells about what it did or how it failed, as data of a shape the frontends
   draw: `Fact` (a labelled value), `Items` (a labelled list of lines), `Files` (files, each with its change) and `Table`

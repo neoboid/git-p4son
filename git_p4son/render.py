@@ -1,9 +1,11 @@
-"""The sinks that render the event stream: the terminal as flat text or an indented tree, and JSON lines."""
+"""The sinks that render the event stream: the terminal as flat text or an indented tree, JSON lines, a log file."""
 
 import json
+import os
 import shutil
 import sys
 import threading
+from datetime import datetime
 from typing import Any, TextIO
 
 from .events import Event
@@ -403,3 +405,52 @@ class JsonLinesRenderer:
 
     def close_command_line(self) -> None:
         pass
+
+
+# Log files kept in a workspace's log folder; older ones are deleted when a run starts.
+_KEPT_LOGS = 50
+# Events kept for a log file not yet open; a run outside a workspace never opens one.
+_MAX_PENDING = 10000
+
+
+class FileLog:
+    """Writes every event, quiet ones and captured command output included, as JSON lines to a file.
+
+    Events before open() wait in memory, as the folder is known only once the workspace is."""
+
+    def __init__(self) -> None:
+        self._pending: list[str] | None = []
+        self._file: TextIO | None = None
+        self.path: str | None = None
+
+    def handle(self, event: Event) -> None:
+        line = json.dumps(
+            {**_record(event), 'quiet': event.quiet}, default=str)
+        if self._file is not None:
+            self._file.write(line + '\n')
+            self._file.flush()
+        elif self._pending is not None and len(self._pending) < _MAX_PENDING:
+            self._pending.append(line)
+
+    def open(self, folder: str, command: str) -> None:
+        """Start writing to a new file in folder, with the events so far, deleting the oldest past the ones kept."""
+        if self._file is not None:
+            return
+        os.makedirs(folder, exist_ok=True)
+        stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+        self.path = os.path.join(
+            folder, f'{stamp}-{os.getpid()}-{command}.jsonl')
+        self._file = open(self.path, 'w', encoding='utf-8')
+        for line in self._pending or []:
+            self._file.write(line + '\n')
+        self._file.flush()
+        self._pending = None
+        logs = sorted(name for name in os.listdir(
+            folder) if name.endswith('.jsonl'))
+        for name in logs[:-_KEPT_LOGS]:
+            os.remove(os.path.join(folder, name))
+
+    def close(self) -> None:
+        if self._file is not None:
+            self._file.close()
+            self._file = None

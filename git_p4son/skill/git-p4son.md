@@ -397,6 +397,7 @@ where a command has it.
 - **In a jj workspace**, "The jj working copy is busy" means a jj command is running; try again once it finishes.
   "Run jj p4son from inside the workspace; -R is not supported" means `jj -R` named another workspace: `cd` into it
   instead. See "jj workspaces" for the rest.
-- **Something else fails.** The output shows every git and p4 command git-p4son runs, and a command that fails ends
-  the run with its error output and exit code: report those. `git p4son -v <command>` also shows the input it sends a
-  command, such as the file list it gives p4.
+- **Something else fails.** The output shows every git and p4 command git-p4son runs, and a command that fails ends the
+  run with its error output and exit code: report those. Every run also writes a log to `.git-p4son/logs/`, the newest
+  file last by name: JSON lines with every step and command, the end of each command's output included, which the
+  terminal doesn't show. Read it to see why, and quote what you find to the user.

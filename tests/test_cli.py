@@ -16,7 +16,7 @@ from git_p4son.common import CommandError, RunError
 from git_p4son.config import ConfigError
 from git_p4son.git_backend import GitBackend
 from git_p4son.log import log
-from tests.helpers import WorkspaceTestCase, captured_output, start_patch
+from tests.helpers import GitRepoTestCase, WorkspaceTestCase, captured_output, start_patch
 
 
 class TestCreateParser(unittest.TestCase):
@@ -693,6 +693,35 @@ class TestOutputMode(WorkspaceTestCase):
     def test_a_command_outside_a_workspace_reads_no_setting(self):
         self.write_config('[core]\noutput = "html"\n')
         self.assertEqual(self.mode('skill', 'show'), 'text')
+
+
+class TestLogFile(GitRepoTestCase):
+    def build_workspace(self):
+        super().build_workspace()
+        self.commit('Initial')
+
+    def setUp(self):
+        super().setUp()
+        log.file_log.close()
+        self.addCleanup(log.file_log.close)
+
+    def logs(self):
+        folder = os.path.join(self.ws, '.git-p4son', 'logs')
+        return os.listdir(folder) if os.path.isdir(folder) else []
+
+    def test_a_run_writes_its_events_to_a_log_file(self):
+        self.write_config('')
+        self.p4son('list-changes', '-b', 'HEAD')
+        log.file_log.close()
+        [name] = self.logs()
+        self.assertTrue(name.endswith('-list-changes.jsonl'))
+        with open(os.path.join(self.ws, '.git-p4son', 'logs', name), encoding='utf-8') as f:
+            self.assertIn('"title": "Listing changes"', f.read())
+
+    def test_core_log_false_writes_none(self):
+        self.write_config('[core]\nlog = false\n')
+        self.p4son('list-changes', '-b', 'HEAD')
+        self.assertEqual(self.logs(), [])
 
 
 if __name__ == '__main__':

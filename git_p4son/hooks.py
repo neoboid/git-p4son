@@ -3,11 +3,13 @@
 import os
 from typing import Any
 
-from .common import run
+from .common import CommandError, RunError, run
 from .config import ConfigError, load_config
 from .configured_command import PERFORCE_VARIABLES, SYNC_VARIABLES, check_command, check_keys, command_line, \
     sync_values
 from .hooks_migration import check_no_old_hooks
+from .jobs import Result, ok, run_job, warn
+from .report import Items
 from .log import log, plural
 
 SECTION = 'hooks'
@@ -43,14 +45,35 @@ def hook_commands(hook: str, workspace_dir: str) -> list[list[str]]:
 
 
 def run_hook(hook: str, workspace_dir: str, backend: str, last_synced: int | None, depot_root: str,
-             synced: int | None = None) -> int:
+             synced: int | None = None) -> int | None:
     """Run hook's commands in order from the workspace root; the number that failed.
 
-    backend, git or jj, last_synced, depot_root and, for post-sync, synced fill in their variables."""
+    backend, git or jj, last_synced, depot_root and, for post-sync, synced fill in their variables. An error stops
+    post-sync hooks with a warning, and None, where it raises for the others."""
     commands = hook_commands(hook, workspace_dir)
     if not commands:
         return 0
-    log.heading(f'Running {hook} hooks')
+    return run_job(f'Running {hook} hooks', lambda: _run_hook(hook, commands, workspace_dir, backend, last_synced,
+                                                              depot_root, synced))
+
+
+def _run_hook(hook: str, commands: list[list[str]], workspace_dir: str, backend: str, last_synced: int | None,
+              depot_root: str, synced: int | None) -> Result[int | None]:
+    try:
+        return _run_commands(hook, commands, workspace_dir, backend, last_synced, depot_root, synced)
+    except RunError as error:
+        if hook != 'post-sync':
+            raise
+        return warn(f'Stopped: {str(error).strip()} failed with return code {error.returncode}',
+                    report=[Items('Output', error.stderr)] if error.stderr else [])
+    except CommandError as error:
+        if hook != 'post-sync':
+            raise
+        return warn(f'Stopped: {error}')
+
+
+def _run_commands(hook: str, commands: list[list[str]], workspace_dir: str, backend: str, last_synced: int | None,
+                  depot_root: str, synced: int | None) -> Result[int | None]:
     values = {'backend': backend, **sync_values(last_synced, depot_root)}
     if synced is not None:
         values['synced'] = str(synced)
@@ -74,10 +97,8 @@ def run_hook(hook: str, workspace_dir: str, backend: str, last_synced: int | Non
             log.error(f'{name} failed with return code {result.returncode}')
             failed += 1
     if failed:
-        log.warning(f'{failed} of {plural(len(commands), "hook")} failed')
-    else:
-        log.success(f'{plural(len(commands), "hook")} ran')
-    return failed
+        return warn(f'{failed} of {plural(len(commands), "hook")} failed', failed, failed=failed)
+    return ok(f'{plural(len(commands), "hook")} ran', 0)
 
 
 def check_hooks(workspace_dir: str) -> None:

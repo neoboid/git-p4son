@@ -11,7 +11,7 @@ from git_p4son.processes import (
     get_running_processes,
     normalize_process_name,
 )
-from tests.helpers import make_run_result, start_patch, WorkspaceTestCase
+from tests.helpers import captured_output, make_run_result, start_patch, WorkspaceTestCase
 
 
 class TestGetBlockingProcesses(WorkspaceTestCase):
@@ -92,7 +92,9 @@ class TestCheckNoBlockingProcesses(WorkspaceTestCase):
 
     def setUp(self):
         super().setUp()
-        self.mock_log = start_patch(self, 'git_p4son.processes.log')
+        out = captured_output()
+        self.out = out.__enter__()
+        self.addCleanup(out.__exit__, None, None, None)
         self.mock_running = start_patch(self, 'git_p4son.processes.get_running_processes',
                                         return_value={'zsh', 'unrealeditor'})
 
@@ -103,14 +105,15 @@ class TestCheckNoBlockingProcesses(WorkspaceTestCase):
     def test_none_running(self):
         self.write_config('[sync]\nblocking-processes = ["Lightmass"]\n')
         check_no_blocking_processes(self.ws, False)
-        self.mock_log.success.assert_called_once_with('None running')
+        self.assertIn('\n[ok] None running\n', self.out.getvalue())
 
     def test_running_blocks(self):
         self.write_config(
             '[sync]\nblocking-processes = ["UnrealEditor.exe", "Lightmass"]\n')
         with self.assertRaisesRegex(CommandError, '--ignore-blocking-processes'):
             check_no_blocking_processes(self.ws, False)
-        self.mock_log.info.assert_called_once_with('UnrealEditor.exe')
+        self.assertIn(
+            'Running:\n  UnrealEditor.exe\n[failed]', self.out.getvalue())
 
     def test_ignore_skips_listing(self):
         self.write_config('[sync]\nblocking-processes = ["UnrealEditor"]\n')

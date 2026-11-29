@@ -120,8 +120,10 @@ def run_per_commit(first: list[str], rest: list[str] | None, base_branch: str, w
             except CommandError as error:
                 hint = _resume_hint(rest, resume_after if base_to == 'every step' else None, step_message,
                                     message_file, resumable)
-                raise CommandError(f'Step {name} failed at {label}: {error}'
-                                   + (f'\n{hint}' if hint else ''), error.returncode) from error
+                error.add_note(f'Step {name} failed at {label}')
+                if hint:
+                    error.add_note(hint)
+                raise
             log.heading(f'Step {name} done')
             log.success(label)
             resume_after = commit

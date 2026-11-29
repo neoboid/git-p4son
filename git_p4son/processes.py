@@ -5,7 +5,8 @@ import os
 
 from .common import CommandError, RunError, run
 from .config import get_setting
-from .log import log
+from .jobs import Result, attach, job, ok, warn
+from .report import Items
 
 IGNORE_FLAG = '--ignore-blocking-processes'
 
@@ -39,16 +40,15 @@ def get_running_processes() -> set[str]:
 
 def check_no_blocking_processes(workspace_dir: str, ignore: bool) -> None:
     """Raise CommandError if a blocking process runs, or the config or the process list cannot be read."""
+    names = [] if ignore else get_blocking_processes(workspace_dir)
+    if ignore or names:
+        _check_running(names, ignore)
+
+
+@job('Checking for blocking processes')
+def _check_running(names: list[str], ignore: bool) -> Result[None]:
     if ignore:
-        log.heading('Checking for blocking processes')
-        log.warning(f'Skipped ({IGNORE_FLAG})')
-        return
-
-    names = get_blocking_processes(workspace_dir)
-    if not names:
-        return
-
-    log.heading('Checking for blocking processes')
+        return warn(f'Skipped ({IGNORE_FLAG})')
     try:
         running = get_running_processes()
     except (OSError, RunError) as error:
@@ -58,11 +58,6 @@ def check_no_blocking_processes(workspace_dir: str, ignore: bool) -> None:
     blocking = sorted(name for name in names
                       if normalize_process_name(name) in running)
     if not blocking:
-        log.success('None running')
-        return
-
-    for name in blocking:
-        log.info(name)
-    raise CommandError(
-        'Refusing to sync while these blocking processes are running. '
-        f'Close them and sync again, or pass {IGNORE_FLAG}')
+        return ok('None running')
+    raise attach(CommandError('Refusing to sync while these blocking processes are running. '
+                              f'Close them and sync again, or pass {IGNORE_FLAG}'), Items('Running', blocking))

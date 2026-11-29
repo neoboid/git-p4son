@@ -6,7 +6,8 @@ from .changelist_store import validate_alias_name
 from .common import CommandError, run_for_output
 from .config import ConfigError, get_setting
 from .configured_command import PERFORCE_VARIABLES, SYNC_VARIABLES, check_command, command_line, sync_values
-from .log import log
+from .jobs import Result, attach, ok, run_job
+from .report import Items
 
 _SECTION = 'sync'
 _TARGETS = 'targets'
@@ -82,8 +83,13 @@ def resolve_sync_target(argument: str, last_synced: int | None, depot_root: str,
                   else f', and no sync targets are configured in [{_SECTION}.{_TARGETS}] in config.toml')
         raise CommandError(
             f'"{argument}" is neither a changelist number nor a sync target{listed}')
-    log.heading(f'Resolving sync target {name}')
-    command = command_line(targets[name], sync_values(
+    return run_job(f'Resolving sync target {name}', lambda: _resolve(name, targets[name], last_synced, depot_root,
+                                                                     workspace_dir))
+
+
+def _resolve(name: str, target: list[str], last_synced: int | None, depot_root: str,
+             workspace_dir: str) -> Result[int]:
+    command = command_line(target, sync_values(
         last_synced, depot_root), workspace_dir)
     try:
         result = run_for_output(command, workspace_dir)
@@ -95,11 +101,10 @@ def resolve_sync_target(argument: str, last_synced: int | None, depot_root: str,
             f'Sync target {name} failed, with exit code {result.returncode}')
     output = '\n'.join(result.stdout).strip()
     if not _CHANGELIST.fullmatch(output):
-        for line in result.stdout:
-            log.info(line)
         printed = 'the output above' if output else 'nothing'
-        raise CommandError(
+        refusal = CommandError(
             f'Sync target {name} printed {printed}, not a changelist number')
+        raise attach(refusal, Items('Printed', result.stdout)
+                     ) if output else refusal
     changelist = int(output)
-    log.success(f'CL {changelist}')
-    return changelist
+    return ok(f'CL {changelist}', changelist, changelist=changelist)

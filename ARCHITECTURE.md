@@ -2,6 +2,16 @@
 
 The module-by-module map of `git_p4son/`. `CLAUDE.md` covers `cli.py` and the rules every change follows.
 
+## Settings
+
+git-p4son is configured in `.git-p4son/config.toml`, not by environment variables. A setting that lasts is a key there,
+read with `config.get_setting` and written with `config.set_setting_in_place`, and a command line option overrides it
+for one run, as `--backend` overrides `core.backend`. A new setting goes in `config.toml`, with an option where one run
+may want another value, and never in a new environment variable. Environment variables are left for what no setting
+can be: the token a git-p4son holding the lock hands the git-p4son a hook starts (`_GIT_P4SON_LOCK`). What another tool
+already knows is asked of it, as the jj completion scripts ask jj for its aliases. A switch for the test runs is a
+pytest option, such as `--require`, in `tests/conftest.py`.
+
 ## Commands
 
 - **`sync.py`** - The `sync` command: syncs the git repo with Perforce, one git commit per changelist, onto the sync

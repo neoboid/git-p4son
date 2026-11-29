@@ -4,18 +4,19 @@ import contextlib
 import dataclasses
 import os
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from .backend import Backend
 from .common import CommandError, RevisionNotFoundError
-from .words import command
 from .git import (
     SyncState, commit_files, delete_ref, is_sync_subject, get_files_at_commits,
     get_blob_oids, join_commits, resolve_commit, restore_files, set_ref,
 )
-from .jobs import workspace
-from .log import log, plural
+from .jobs import Result, attach, job, ok, report, run_job, show, warn, workspace
+from .log import plural
+from .words import command
+from .report import Fact, Items, Table
 from .processes import check_no_blocking_processes
 from .sync_progress import (
     INTERSYNC_COMMITS_REF, INTERSYNC_REF, AboveCommit, IntersyncFile, IntersyncSave, PassLists,
@@ -70,7 +71,11 @@ def _p4_leftovers(interrupted: ProgressPass, lists: PassLists, workspace_dir: st
         change.path for change in lists.changed if change.added_both}
     on_disk = [local_path(path, workspace_dir) for mode, path in lists.files
                if mode in ('add', 'del') and path not in accounted and os.path.lexists(local_path(path, workspace_dir))]
-    log.heading('Finding what p4 has left to sync')
+    return run_job('Finding what p4 has left to sync', lambda: _leftovers(interrupted, lists, on_disk, workspace_dir))
+
+
+def _leftovers(interrupted: ProgressPass, lists: PassLists, on_disk: list[str],
+               workspace_dir: str) -> Result[tuple[set[str], set[str]]]:
     revision = _pass_of(interrupted).revision
     pending = p4_sync_pending(on_disk, revision, workspace_dir)
     adds = {entry.filepath: workspace_path(entry.filepath, workspace_dir)
@@ -93,8 +98,7 @@ def _p4_leftovers(interrupted: ProgressPass, lists: PassLists, workspace_dir: st
             continue
         leftovers.update(
             f'{folder}/{name}' if folder else name for name in names if is_p4_temp_file(name))
-    log.success(f'{plural(len(pending), "file")} on disk not synced yet')
-    return leftovers, users
+    return ok(f'{plural(len(pending), "file")} on disk not synced yet', (leftovers, users))
 
 
 # A user's file that matches the depot revision this far is taken as p4's: the compare reads no more of either.
@@ -123,7 +127,14 @@ def _sort_files(progress: SyncProgress, backend: Backend, clobber_mode: ClobberM
     lists = interrupted.lists if interrupted else None
     leftovers, users_adds = _p4_leftovers(
         interrupted, lists, workspace_dir) if interrupted and lists else (set(), set())
-    log.heading('Checking the files against the interrupted sync')
+    return _check_files(progress, backend, clobber_mode, workspace_dir, interrupted, lists, leftovers, users_adds,
+                        crashed=crashed, aborting=aborting)
+
+
+@job('Checking the files against the interrupted sync')
+def _check_files(progress: SyncProgress, backend: Backend, clobber_mode: ClobberMode, workspace_dir: str,
+                 interrupted: ProgressPass | None, lists: PassLists | None, leftovers: set[str], users_adds: set[str],
+                 *, crashed: bool, aborting: bool) -> Result[_PutRight]:
     # A catch-up pass's files are uncommitted until the next commit, and the interrupted pass's entry wins.
     modes = {path: mode for mode, path in progress.uncommitted}
     if lists:
@@ -204,34 +215,35 @@ def _sort_files(progress: SyncProgress, backend: Backend, clobber_mode: ClobberM
         ignore = sorted(path for mode, path in lists.files if (mode != 'add' or aborting or path in users_adds)
                         and path not in tracked and path not in changed and path not in stored_ignored
                         and is_user_writable(local[path]))
-    log.success(f'{plural(len(synced), "file")} synced by the interrupted run')
-    return _PutRight(resync, remove, sorted(leftovers), intersync, read_only, ignore)
+    return ok(f'{plural(len(synced), "file")} synced by the interrupted run',
+              _PutRight(resync, remove, sorted(leftovers), intersync, read_only, ignore))
 
 
 def _refuse_links(paths: list[str]) -> None:
-    """Raise CommandError, after listing them, for symlinks made or changed while the sync was interrupted."""
+    """Raise CommandError, with them in its report, for symlinks made or changed while the sync was interrupted."""
     if paths:
-        for path in paths:
-            log.info(path)
-        raise CommandError('The files above are symlinks made or changed while the sync was interrupted, which '
-                           f'git-p4son cannot keep. Remove them or put them back, then run "{command()} sync" again, '
-                           f'{give_up()}.')
+        raise attach(CommandError('The files above are symlinks made or changed while the sync was interrupted, which '
+                                  f'git-p4son cannot keep. Remove them or put them back, then run "{command()} sync" again, '
+                                  f'{give_up()}.'), Items('Symlinks', paths))
 
 
 def _refuse_folders(paths: list[str]) -> None:
-    """Raise CommandError, after listing them, for folders made while the sync was interrupted."""
+    """Raise CommandError, with them in its report, for folders made while the sync was interrupted."""
     if paths:
-        for path in paths:
-            log.info(path)
-        raise CommandError('The folders above were made while the sync was interrupted where git-p4son can keep only '
-                           'files: a git repository, or a folder in place of a file. Remove them or move them out of '
-                           f'the workspace, then run "{command()} sync" again, {give_up()}.')
+        raise attach(CommandError('The folders above were made while the sync was interrupted where git-p4son can keep only '
+                                  'files: a git repository, or a folder in place of a file. Remove them or move them out of '
+                                  f'the workspace, then run "{command()} sync" again, {give_up()}.'), Items('Folders', paths))
 
 
-def _log_paths(heading: str, paths: list[str]) -> None:
-    log.heading(heading)
-    for path in paths:
-        log.info(path)
+def _step(title: str, paths: list[str], done: str, act: Callable[[], None] = lambda: None, *,
+          in_report: bool = False) -> None:
+    """A step over paths, listed, and in the run's report if in_report, which act does something to, ending with
+    done."""
+    def run() -> Result[None]:
+        (report if in_report else show)(Items('Files', paths))
+        act()
+        return ok(done)
+    run_job(title, run)
 
 
 def _remove(paths: list[str], workspace_dir: str) -> None:
@@ -258,24 +270,29 @@ def _save_intersync(changes: list[_Intersync], progress: SyncProgress, workspace
     put back."""
     if not changes:
         return
-    _log_paths(f'Saving {plural(len(changes), "file")} changed since the interrupted sync',
-               [change.path for change in changes])
-    head = commit_files(_on_disk([change.path for change in changes], 'ours/', workspace_dir), _SAVE_MESSAGE,
-                        workspace_dir, parent=progress.intersync[-1].commit if progress.intersync else None)
-    set_ref(INTERSYNC_REF, head, workspace_dir)
-    progress.intersync.append(IntersyncSave(
-        head, [IntersyncFile(c.path, c.base) for c in changes]))
-    write_sync_progress(progress, workspace_dir)
-    log.success(f'{plural(len(changes), "file")} saved')
+
+    def save() -> None:
+        head = commit_files(_on_disk([change.path for change in changes], 'ours/', workspace_dir), _SAVE_MESSAGE,
+                            workspace_dir, parent=progress.intersync[-1].commit if progress.intersync else None)
+        set_ref(INTERSYNC_REF, head, workspace_dir)
+        progress.intersync.append(IntersyncSave(
+            head, [IntersyncFile(c.path, c.base) for c in changes]))
+        write_sync_progress(progress, workspace_dir)
+    _step(f'Saving {plural(len(changes), "file")} changed since the interrupted sync',
+          [change.path for change in changes], f'{plural(len(changes), "file")} saved under {INTERSYNC_REF}', save,
+          in_report=True)
 
 
 def _complete_saves(progress: SyncProgress, workspace_dir: str) -> None:
     """Keep under have/ the have revision's content of every save not yet complete, from its files as they were put
     back, as no commit holds it; an interruption can cut a save short before this."""
     incomplete = [save for save in progress.intersync if not save.complete]
-    if not incomplete:
-        return
-    log.heading('Completing the saves an interruption cut short')
+    if incomplete:
+        run_job('Completing the saves an interruption cut short',
+                lambda: _complete(progress, incomplete, workspace_dir))
+
+
+def _complete(progress: SyncProgress, incomplete: list[IntersyncSave], workspace_dir: str) -> Result[None]:
     head = progress.intersync[-1].commit
     for save in incomplete:
         have = _on_disk(
@@ -285,22 +302,25 @@ def _complete_saves(progress: SyncProgress, workspace_dir: str) -> None:
         save.complete = True
     set_ref(INTERSYNC_REF, head, workspace_dir)
     write_sync_progress(progress, workspace_dir)
-    log.success(f'{plural(len(incomplete), "save")} completed')
+    return ok(f'{plural(len(incomplete), "save")} completed')
 
 
 def _saved_changes(progress: SyncProgress, workspace_dir: str) -> list[IntersyncChange]:
     """The saved changes, oldest save first, as their saves hold them."""
     if not progress.intersync:
         return []
-    log.heading('Reading the changes saved while the sync was interrupted')
+    return _read_saved(progress, workspace_dir)
+
+
+@job('Reading the changes saved while the sync was interrupted')
+def _read_saved(progress: SyncProgress, workspace_dir: str) -> Result[list[IntersyncChange]]:
     keys = [(file, (save.commit, f'ours/{file.path}'),
              (save.commit, f'have/{file.path}') if file.base == 'have' else (file.base, file.path))
             for save in progress.intersync for file in save.files]
     contents = get_files_at_commits(
         [key for _, ours, base in keys for key in (ours, base)], workspace_dir)
-    log.success(plural(len(keys), 'file'))
-    return [IntersyncChange(local_path(file.path, workspace_dir), contents[ours], contents[base])
-            for file, ours, base in keys]
+    return ok(plural(len(keys), 'file'), [IntersyncChange(local_path(file.path, workspace_dir), contents[ours],
+                                                          contents[base]) for file, ours, base in keys])
 
 
 def _put_right(put: _PutRight, tip: str, workspace_dir: str, dry_run: bool = False) -> None:
@@ -308,43 +328,44 @@ def _put_right(put: _PutRight, tip: str, workspace_dir: str, dry_run: bool = Fal
     the saved changes' files back as the sync expects them, the recorded tip's content outside the pass, and make the
     pass's files made writable since read-only again; with dry_run, only list them, with the changes it would save."""
     if dry_run and put.intersync:
-        _log_paths('Changes made since the interrupted sync, to save', [
-                   change.path for change in put.intersync])
+        _step('Changes made since the interrupted sync, to save', [change.path for change in put.intersync],
+              f'{plural(len(put.intersync), "file")} to save')
     behind = put.resync + put.remove
-    if behind:
-        _log_paths('Files behind the have-list to resync' if dry_run else 'Resyncing the files behind the have-list',
-                   behind)
-    if not dry_run:
-        if behind:
+    if behind and dry_run:
+        _step('Files behind the have-list to resync', behind,
+              f'{plural(len(behind), "file")} to resync')
+    elif behind:
+        def resync() -> None:
             p4_sync_to_have(local_paths(
                 put.resync, workspace_dir), workspace_dir)
             _remove(put.remove, workspace_dir)
-            log.success(f'{plural(len(behind), "file")} resynced')
-        if put.intersync:
-            log.heading(
-                "Putting the saved changes' files back as the sync left them")
+        _step('Resyncing the files behind the have-list', behind,
+              f'{plural(len(behind), "file")} resynced', resync)
+    if put.intersync and not dry_run:
+        def put_back() -> None:
             back = {kind: [c.path for c in put.intersync if c.back == kind]
                     for kind in ('have', 'remove', 'restore')}
             p4_sync_to_have(local_paths(
                 back['have'], workspace_dir), workspace_dir)
             _remove(back['remove'], workspace_dir)
             restore_files(tip, back['restore'], workspace_dir)
-            log.success(plural(len(put.intersync), 'file'))
+        _step("Putting the saved changes' files back as the sync left them", [c.path for c in put.intersync],
+              plural(len(put.intersync), 'file'), put_back)
     if put.leftovers:
-        _log_paths(
-            "p4's leftovers to clear" if dry_run else "Clearing p4's leftovers", put.leftovers)
-        if not dry_run:
-            _remove(put.leftovers, workspace_dir)
-            log.success(f'{plural(len(put.leftovers), "file")} cleared')
+        _step("p4's leftovers to clear" if dry_run else "Clearing p4's leftovers", put.leftovers,
+              f'{plural(len(put.leftovers), "file")} {"to clear" if dry_run else "cleared"}',
+              (lambda: None) if dry_run else lambda: _remove(put.leftovers, workspace_dir))
     if put.read_only:
-        _log_paths('Files made writable since, to make read-only again' if dry_run
-                   else 'Making read-only again the files made writable since', put.read_only)
-        if not dry_run:
+        def read_only() -> None:
             make_read_only(local_paths(put.read_only, workspace_dir))
-            log.success(f'{plural(len(put.read_only), "file")} made read-only')
+        _step('Files made writable since, to make read-only again' if dry_run
+              else 'Making read-only again the files made writable since', put.read_only,
+              f'{plural(len(put.read_only), "file")} {"to make read-only" if dry_run else "made read-only"}',
+              (lambda: None) if dry_run else read_only)
     if put.ignore:
-        _log_paths("Git-ignored files p4 won't replace, to keep" if dry_run
-                   else "Keeping the git-ignored files p4 won't replace", put.ignore)
+        _step("Git-ignored files p4 won't replace, to keep" if dry_run
+              else "Keeping the git-ignored files p4 won't replace", put.ignore,
+              f'{plural(len(put.ignore), "file")} {"to keep" if dry_run else "kept"}')
 
 
 def _record_put_right(progress: SyncProgress, ignore: list[str], workspace_dir: str) -> None:
@@ -357,36 +378,33 @@ def _record_put_right(progress: SyncProgress, ignore: list[str], workspace_dir: 
         write_sync_progress(progress, workspace_dir)
 
 
-def _log_unwound(commits: list[AboveCommit]) -> None:
-    """Name each commit unwound with how to get it back."""
-    for commit in commits:
-        log.info(f'{commit.back}  {commit.subject}')
+def _unwound(label: str, commits: list[AboveCommit]) -> Table:
+    """Each commit unwound with how to get it back."""
+    return Table(label, [[commit.back, commit.subject] for commit in commits])
 
 
+@job('Sorting the commits above the recorded tip')
 def _sort_commits(progress: SyncProgress, subject: str | None,
-                  backend: Backend) -> tuple[str | None, list[AboveCommit]]:
+                  backend: Backend) -> Result[tuple[str | None, list[AboveCommit]]]:
     """Sort the commits above the recorded tip: the next pass's own, made just before the interruption could record
     it, with subject, and the user's, to unwind; (the crash window's commit or None, the user's commits).
 
-    Raises CommandError, after listing them, for other sync commits, which make the sync progress stale."""
-    log.heading('Sorting the commits above the recorded tip')
+    Raises CommandError, with them in its report, for other sync commits, which make the sync progress stale."""
     above = backend.commits_above(progress.tip)
     if not above:
-        log.success('None')
-        return None, []
+        return ok('None', (None, []))
     crash = above[0].commit if subject is not None and above[0].subject == subject else None
     user = above[1:] if crash else above
     stale = [commit for commit in user if is_sync_subject(commit.subject)]
     if stale:
-        for commit in stale:
-            log.info(commit.subject)
-        raise StaleSyncProgress()
+        raise attach(StaleSyncProgress(), Items(
+            'Sync commits', [commit.subject for commit in stale]))
     if crash:
-        log.info(f'{subject}: the interrupted pass\'s own commit')
-    _log_unwound(user)
-    log.success(
-        f'{plural(len(user), "commit")} to unwind' if user else 'The pass\'s commit counts as made')
-    return crash, user
+        show(Fact("The interrupted pass's own commit", str(subject)))
+    if user:
+        show(_unwound('To unwind', user))
+    return ok(f'{plural(len(user), "commit")} to unwind' if user else 'The pass\'s commit counts as made',
+              (crash, user))
 
 
 def _take_crash_commit(progress: SyncProgress, commit: str, workspace_dir: str) -> None:
@@ -399,11 +417,11 @@ def _take_crash_commit(progress: SyncProgress, commit: str, workspace_dir: str) 
         workspace_dir)).pass_made(prep, commit)
 
 
-def _unwind(progress: SyncProgress, commits: list[AboveCommit], at: str, backend: Backend, workspace_dir: str) -> None:
+@job('Unwinding {counted} made since the interrupted sync')
+def _unwind(progress: SyncProgress, commits: list[AboveCommit], at: str, backend: Backend, workspace_dir: str,
+            counted: str) -> Result[None]:
     """Keep the user's commits above the tip under a ref, beside those an earlier resume of the sync unwound, record
-    them, then take the sync branch back to at."""
-    log.heading(
-        f'Unwinding {plural(len(commits), "commit")} made since the interrupted sync')
+    them, then take the sync branch back to at; counted names how many for the title."""
     unwound = list(progress.unwound)
     known = {commit.identity: at_index for at_index,
              commit in enumerate(unwound)}
@@ -428,8 +446,7 @@ def _unwind(progress: SyncProgress, commits: list[AboveCommit], at: str, backend
     # Before the move: a rerun finds the same commits above the tip, where after it nothing would name them.
     write_sync_progress(progress, workspace_dir)
     backend.resume_at(at)
-    log.success(
-        f'Kept under {INTERSYNC_COMMITS_REF}; their changes are merged back at the end')
+    return ok(f'Kept under {INTERSYNC_COMMITS_REF}; their changes are merged back at the end')
 
 
 def _abort(progress: SyncProgress, state: SyncState, workspace_dir: str) -> None:
@@ -454,6 +471,13 @@ def _abort(progress: SyncProgress, state: SyncState, workspace_dir: str) -> None
 def _resume_sync_passes(progress: SyncProgress, settings: SyncSettings, workspace_dir: str, backend: Backend) -> None:
     """Run the passes progress has left, the interrupted one with its stored lists, then the end over every pass's
     lists, keeping progress on disk as they go."""
+    left = len(progress.passes)
+    run_job(f'Running the {plural(left, "pass", "passes")} left' if left else 'Running the end left',
+            lambda: _resume_passes(progress, settings, workspace_dir, backend))
+
+
+def _resume_passes(progress: SyncProgress, settings: SyncSettings, workspace_dir: str,
+                   backend: Backend) -> Result[None]:
     recorder = ProgressRecorder(
         progress, workspace_dir, is_writable_mode(workspace_dir))
     pre_sync_commit = progress.pre_sync_commit
@@ -471,11 +495,22 @@ def _resume_sync_passes(progress: SyncProgress, settings: SyncSettings, workspac
         passes = [(_pass_of(p), p.subject) for p in progress.passes]
         resumed = progress.passes[0].lists if progress.passes else None
         intersync = _saved_changes(progress, workspace_dir)
-        end_sync([made, *run_passes(passes, ctx, backend, resumed)],
-                 ctx, merged_before, intersync, intersync_before)
-    log.heading("Removing the saved changes' ref")
+        try:
+            end_sync([made, *run_passes(passes, ctx, backend, resumed)],
+                     ctx, merged_before, intersync, intersync_before)
+        except BaseException as error:
+            if ctx.synced:
+                raise attach(error, Table(
+                    'Synced before it failed', ctx.synced))
+            raise
+    run_job("Removing the saved changes' ref",
+            lambda: _delete_saved_ref(workspace_dir))
+    return ok(f'{plural(len(ctx.synced), "commit")} made', report=[Table('Synced', ctx.synced)] if ctx.synced else [])
+
+
+def _delete_saved_ref(workspace_dir: str) -> Result[None]:
     delete_ref(INTERSYNC_REF, workspace_dir)
-    log.success(INTERSYNC_REF)
+    return ok(INTERSYNC_REF)
 
 
 def _check_no_plan_options(given: Sequence[str]) -> None:
@@ -491,19 +526,17 @@ def _check_no_plan_options(given: Sequence[str]) -> None:
 def _drop_stale_progress(progress: SyncProgress, workspace_dir: str, dry_run: bool) -> int:
     """Remove the stale sync progress, leaving the sync branch and the files as the later syncs left them, and name the
     changes it saved, which only the intersync ref keeps then."""
-    log.heading(
-        'The stale sync progress to remove' if dry_run else 'Removing the stale sync progress')
-    if not dry_run:
-        remove_sync_progress(workspace_dir)
-    log.success(
-        'The sync branch and the files stay as the later syncs left them')
-    saved = sorted(
-        {file.path for save in progress.intersync for file in save.files})
-    if saved:
-        for path in saved:
-            log.info(path)
-        log.warning(f'The changes above, made while the sync was interrupted, stay saved under {INTERSYNC_REF}, '
-                    'each as ours/<path>')
+    def drop() -> Result[None]:
+        if not dry_run:
+            remove_sync_progress(workspace_dir)
+        saved = sorted(
+            {file.path for save in progress.intersync for file in save.files})
+        if not saved:
+            return ok('The sync branch and the files stay as the later syncs left them')
+        report(Items(f'Saved under {INTERSYNC_REF}', saved))
+        return warn('The sync branch and the files stay as the later syncs left them; the changes above, made while '
+                    f'the sync was interrupted, stay saved under {INTERSYNC_REF}, each as ours/<path>')
+    run_job('The stale sync progress to remove' if dry_run else 'Removing the stale sync progress', drop)
     return 0
 
 
@@ -538,16 +571,16 @@ def resume_interrupted_sync(progress: SyncProgress, plan_options: Sequence[str] 
         if abort_to.last_synced is None:
             raise CommandError('The interrupted sync is the workspace\'s first, so there is no synced changelist to '
                                f'go back to. Run "{command()} sync" to finish it.')
-        log.heading(f'Aborting the interrupted sync: back to {abort_to}')
+        title = f'Aborting the interrupted sync: back to {abort_to}'
     elif progress.aborting:
         back_to = find_sync_state(workspace_dir, progress.tip)
-        log.heading(f'Finishing the interrupted abort: back to {back_to}')
+        title = f'Finishing the interrupted abort: back to {back_to}'
     else:
         left = (f'{plural(len(passes), "changelist")} left, to CL {passes[-1].changelist}' if passes
                 else 'only the merge-back is left')
-        log.heading(f'Resuming the interrupted sync: {left}')
-    log.success(
-        f'Started {progress.started:%Y-%m-%d %H:%M} UTC by git-p4son {progress.written_by}')
+        title = f'Resuming the interrupted sync: {left}'
+    run_job(title, lambda: ok(
+        f'Started {progress.started:%Y-%m-%d %H:%M} UTC by git-p4son {progress.written_by}'))
 
     depot_root = progress.depot_root
     check_no_blocking_processes(workspace_dir, ignore_blocking_processes)
@@ -560,8 +593,8 @@ def resume_interrupted_sync(progress: SyncProgress, plan_options: Sequence[str] 
                       aborting=(abort_to is not None or progress.aborting) and crash is None)
     if dry_run:
         _put_right(put, progress.tip, workspace_dir, dry_run=True)
-        log.heading('Where sync returns to')
-        log.success(backend.returns_to() or f'Stays on {progress.sync_branch}')
+        run_job('Where sync returns to', lambda: ok(
+            backend.returns_to() or f'Stays on {progress.sync_branch}'))
         return 0
 
     last_synced = find_sync_state(
@@ -574,12 +607,14 @@ def resume_interrupted_sync(progress: SyncProgress, plan_options: Sequence[str] 
         # behind it.
         at = crash or progress.tip
         if unwind:
-            _unwind(progress, unwind, at, backend, workspace_dir)
+            _unwind(progress, unwind, at, backend,
+                    workspace_dir, plural(len(unwind), 'commit'))
         else:
-            log.heading(
-                f"Putting {progress.sync_branch} at the interrupted sync's tip")
-            backend.resume_at(at)
-            log.success(at[:12])
+            def put_at_tip() -> Result[None]:
+                backend.resume_at(at)
+                return ok(at[:12])
+            run_job(
+                f"Putting {progress.sync_branch} at the interrupted sync's tip", put_at_tip)
         if crash:
             _take_crash_commit(progress, crash, workspace_dir)
         _save_intersync(put.intersync, progress, workspace_dir)
@@ -590,8 +625,12 @@ def resume_interrupted_sync(progress: SyncProgress, plan_options: Sequence[str] 
             _abort(progress, abort_to, workspace_dir)
         _resume_sync_passes(progress, settings, workspace_dir, backend)
         if progress.unwound:
-            log.heading('The commits unwound, now changes to review')
-            _log_unwound(progress.unwound)
+            unwound = progress.unwound
+
+            def review() -> Result[None]:
+                report(_unwound('Unwound', unwound))
+                return warn(f'{plural(len(unwound), "commit")} unwound, merged back as changes to review')
+            run_job('The commits unwound, now changes to review', review)
         return find_sync_state(workspace_dir, 'HEAD')
 
     return finish_on_branch(OnSyncBranch(rebase), depot_root, last_synced, run)

@@ -1528,7 +1528,8 @@ class TestJjSyncFromAnywhere(JjP4RepoTestCase):
         self.jj('describe', '-m', 'Mine')
         commit = self.describe('@', 'commit_id')
         out = self.p4son('sync')
-        self.assertEqual(out.count(f'jj show {commit[:12]}  Mine'), 2)
+        # Named where the commits are sorted, where they are to review, and in the run's report.
+        self.assertEqual(out.count(f'jj show {commit[:12]}  Mine'), 3)
         self.assertEqual(self.jj(
             'log', '-r', f'present({snapshot})', '--no-graph', '-T', 'change_id'), '')
         self.assertEqual(self.describe(commit[:12]), 'Mine')
@@ -1551,7 +1552,7 @@ class TestJjSyncFromAnywhere(JjP4RepoTestCase):
         out = self.p4son('sync')
         end = out.split('The commits unwound, now changes to review', 1)[
             1].split('\n# ', 1)[0]
-        self.assertEqual([line for line in end.splitlines() if line.startswith('jj show ')],
+        self.assertEqual([line.strip() for line in end.splitlines() if line.strip().startswith('jj show ')],
                          [f'jj show {one[:12]}  One', f'jj show {two[:12]}  Two'])
         for commit in (one, two):
             self.git('merge-base', '--is-ancestor', commit,
@@ -1589,7 +1590,7 @@ class TestJjSyncFromAnywhere(JjP4RepoTestCase):
             self.interrupted_sync()
         self.p4.transferred.clear()
         out = self.p4son('sync')
-        self.assertIn("the interrupted pass's own commit", out)
+        self.assertIn("The interrupted pass's own commit", out)
         self.assertEqual(self.p4.transferred, [])
         self.assertEqual(self.describe('main'),
                          'git-p4son: p4 sync //myclient/...@101')

@@ -245,9 +245,9 @@ class TestAliasClean(WorkspaceTestCase):
                         side_effect=[PermissionError('boom'), None]):
             out = self.p4son_fails('alias', 'clean', '--porcelain',
                                    message='^Failed to delete 1 alias$')
-        # captured_output takes stderr too, where the error goes.
-        self.assertEqual(
-            out, '[err] boom\nfailed deleted 103\nkept pending 101\ndeleted submitted 102\n')
+        # captured_output takes stderr too, where the errors go.
+        self.assertEqual(out, '[err] boom\nfailed deleted 103\nkept pending 101\ndeleted submitted 102\n'
+                         '[err] Failed to delete 1 alias\n')
 
     def test_porcelain_unclear_answer_reaches_the_error(self):
         fake_run = self.p4.run
@@ -259,7 +259,8 @@ class TestAliasClean(WorkspaceTestCase):
         with mock.patch('git_p4son.perforce.run', side_effect=run):
             out = self.p4son_fails('alias', 'clean', '--porcelain',
                                    message='CL 101 is pending\n101 - something unexpected.')
-        self.assertEqual(out, 'deleted deleted 103\n')
+        self.assertEqual(out, 'deleted deleted 103\n[err] Cannot tell whether CL 101 is pending\n'
+                         '101 - something unexpected.\n')
 
     def test_goes_on_past_a_failed_delete(self):
         with mock.patch('git_p4son.alias.delete_changelist_alias',
@@ -272,7 +273,8 @@ class TestAliasClean(WorkspaceTestCase):
         self.assertIn(
             '# submitted -> CL 102\n[ok] Deleted, CL 102 is not pending\n', out)
         self.assertTrue(out.endswith(
-            '# Alias clean done\n[warn] Deleted 1 alias, kept 1, failed to delete 1\n'))
+            '# Alias clean done\n[warn] Deleted 1 alias, kept 1, failed to delete 1\n\n'
+            '# git p4son alias failed\nJob stack:\n  Alias clean done\n    [err] Failed to delete 1 alias\n'))
 
     def test_a_failed_lookup_stops_at_its_alias(self):
         fake_run = self.p4.run

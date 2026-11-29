@@ -102,6 +102,7 @@ jj new main -m "Next fancy feature"
   [review](#review-command), [list-changes](#list-changes-command), [alias](#alias-command),
   [review-tool](#review-tool-command), [writable](#writable-command), [completion](#completion-command),
   [skill](#skill-command)
+- [Output](#output)
 - [Configuration](#configuration)
 - [Review Tools](#review-tools)
 - [Hooks](#hooks)
@@ -1167,6 +1168,15 @@ Most commands that accept an alias or changelist argument default to the current
 
 The keyword cannot be used in a detached HEAD state. Use `--no-alias` (on `new`) or supply an explicit
 alias name instead.
+
+## Output
+
+A command runs as a series of steps, each a heading, the git and p4 commands it runs, and a status line: `[ok]`,
+`[warn]`, or `[failed]` for the step that stopped the run. The run ends with a report, `# git p4son <command> done`,
+when there is something to repeat: the command's result and every warning the run gave, with its step. A run that
+fails reports to stderr instead, under `# git p4son <command> failed`: the step that failed under `Job stack:`, with
+the steps it ran in, the error, and under `Next:` what to do, such as the command that resumes an interrupted
+`update --per-commit`.
 
 ## Configuration
 

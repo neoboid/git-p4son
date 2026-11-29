@@ -441,15 +441,58 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   `workspace_path` (a path as a slash path from the workspace root), and `restoring` (the backends' `checkouts` return
   through it).
 
-- **`prompt.py`** - The interactive prompts `init` asks with: `prompt_choice`, `prompt_menu` and `prompt_numbered`,
-  answered by an option, its first letter or its number, each returning None at the end of input.
+## Output and jobs
 
-- **`log.py`** - All user-facing output goes through the `log` singleton: headings, success, warning and error lines,
-  file changes, command echo with a spinner, child process output, and quiet and verbose modes, with
-  `log.quiet()` scoping quiet mode to a block. Writes to stderr flush stdout first, so merged streams keep their order.
-  A line logged while a command line is open, as from a streamed command's output handler, first ends that line and
-  stops its spinner (`stop_spinner`). `plural` formats counts. A step logs its heading before its first command and
-  its success after its last, so every command line sits under the step that ran it. Detail lines come before the
-  status line that sums them up (`sync_merge._log_file_group` lists a group's files, then its count), and only
-  status lines follow a step's last one. The command test helpers fail on a command after a step's success, or any
-  line after its last status (`stray_lines` in `tests/helpers.py`).
+Output is kept apart from the logic: a job says what happened as data, and the frontend, the terminal, decides how it
+looks. The flow is job -> `log` call -> event in the job tree -> each sink. Code not yet written as jobs logs legacy
+steps, `log.heading` and `log.success`, which the tree keeps as stand-ins for jobs.
+
+- **`jobs.py`** - Jobs. A job is anything callable that returns a `Result`, run by `run_job` under the current job: a
+  function made one with `@job('Title {arg}')`, whose title fills in its arguments, a `Job` subclass, often a frozen
+  dataclass of options with a `title` and a `run`, or a lambda given to `run_job`. A `Result` is `ok(...)` or
+  `warn(...)`: the status line's message, the value `run_job` hands back, data for the frontends that read it, and
+  `report` items, shown where the job ends and again in the run's report. `show(item)` shows an item while the job runs,
+  and `report(item)` in the run's report too. A failure is an exception: `run_job` marks the job it was raised in as its
+  origin, which reports it once, with the items `attach(error, *items)` added there; every job it passes through ends as
+  failed without, and adds to it with `add_note`, such as how to resume, as a new error would report it twice, which
+  strict mode refuses. The command's job, `run_job(..., root=True)` in `cli.run_command`, carries the failure's report
+  (`failure_report`: the job stack, the error and the notes, as advice), so `cli.main` reports only what fails before it
+  starts (`reported`). `workspace()` is the `Workspace`, the directory and backend, the jobs run against, which
+  `in_workspace` sets. `ask(question)` asks a `Question`: an answer given up front under its key (`given_answers`, which
+  `answer_given` checks), else the frontend's, else None, each recorded with its source.
+
+- **`events.py`** - The event stream. `Tree` keeps the tree of `Node`s, one per job, and sends each `Event` (its kind,
+  job, parent, depth, time and data) to every sink in order: `job_start` and `job_end`, `command` and `command_end`,
+  `status`, `info`, `error`, `item`, `file`, `output`, `stdin`, `elapsed`, `question` and `answer`, and `workspace`. It
+  records each job's shape: a leaf runs commands, a composite starts jobs. A job that does both, or raises a new error
+  for a failure a job it started reported, is a violation, an event the terminal leaves out, as a real run should not
+  stop over the shape of its output. `log.heading` opens a legacy step, the stand-in for a job, which the next step
+  closes, or `finish` at the end of the run; its shape isn't checked. `Tree.strict`, which `tests/__init__.py` sets for
+  every test run, raises it as `JobShapeError` instead.
+
+- **`log.py`** - The `log` singleton, through which all user-facing output goes, but for a command's result, such as
+  `alias show`'s changelist or `list-changes`' list, which is printed directly, so `log.quiet` leaves it: warning and
+  error lines, info lines, file changes, command lines with a spinner and their results, child process output and
+  elapsed times, each an event in the current job, and `heading` and `success`, the legacy step and its `[ok]`.
+  `log.quiet()` scopes quiet mode, which silences the terminal, to a block; the events are still sent, marked quiet.
+  `plural` formats counts.
+
+- **`render.py`** - The sinks. `TerminalRenderer` draws the events flat, as git-p4son always has, a job that started
+  others getting a second heading for its result, or as a tree indented by depth, with a spinner on an open command
+  line. It ends the run with its report: the items jobs reported, under their titles, the command's
+  result and every warning, or, on stderr, the failure, with what was done before it, the job stack and the items each
+  job attached, the error and the advice under `Next:`. Writes to stderr flush stdout first, so merged streams keep
+  their order.
+
+- **`report.py`** - Report items, what a job tells about what it did or how it failed, as data of a shape the frontends
+  draw: `Fact` (a labelled value), `Items` (a labelled list of lines), `Files` (files, each with its change) and `Table`
+  (rows drawn in aligned columns). A job decides what its data means and which shape fits it; a frontend knows only the
+  shapes.
+
+- **`questions.py`** - `Question`, a choice a job asks: its key, text, options, default, a description per option for
+  a menu, whether it is numbered, and what it is about, shown first. `match` reads a response, an option, its first
+  letter, or its number when numbered, and `yes_no` makes a yes/no question.
+
+- **`prompt.py`** - Asking on the terminal: `prompt_choice`, `prompt_menu` and `prompt_numbered`, which the
+  `TerminalRenderer` uses to answer a question, padded to the job's depth in a tree. Each returns None at the end of
+  input.

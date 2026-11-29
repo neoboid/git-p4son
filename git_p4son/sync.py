@@ -15,7 +15,7 @@ from .sync_targets import default_sync_target, resolve_sync_target
 from .sync_split_users import canonical_split_users, get_split_users, resolve_split_users
 from .perforce import get_latest_changelist, get_latest_changes, get_user_changes
 from .sync_passes import (
-    catch_up_passes, check_p4_workspace_clean, find_sync_state, LAST_SYNCED_LABEL, OnSyncBranch, run_sync_passes,
+    catch_up_passes, check_p4_workspace_clean, find_sync_state, LAST_SYNCED_LABEL, run_sync_passes,
     sync_on_branch, sync_preflight, sync_result, sync_settings, SyncPass, SyncSettings,
 )
 from .sync_resume import resume_interrupted_sync
@@ -300,9 +300,6 @@ class SyncJob(Job[int]):
             ('-u', self.split_users), ('--no-split', self.no_split),
             ('--allow-backwards', self.allow_backwards), ('--force', self.force)) if given]
 
-    def on_branch(self) -> OnSyncBranch:
-        return OnSyncBranch(self.rebase)
-
     def run(self) -> Result[int]:
         workspace_dir = workspace().dir
         check_hooks(workspace_dir)
@@ -359,5 +356,5 @@ def _sync(options: SyncJob, plan: _SyncPlan, sync_revision: str, ended: list[Syn
             SyncState(plan.targets[-1][0]) if plan.targets else plan.state)
         return ended[-1]
 
-    return sync_on_branch(options.on_branch(),
+    return sync_on_branch(options.rebase,
                           plan.settings.depot_root, plan.last_synced, run, split)

@@ -64,7 +64,7 @@ def _add_dry_run(parser: argparse.ArgumentParser, help: str) -> None:
 
 
 def _add_sync_branch_args(parser: argparse.ArgumentParser, verb: str) -> None:
-    """Add --no-rebase and --ignore-blocking-processes, which sync and cherry-pick read through OnSyncBranch."""
+    """Add --no-rebase and --ignore-blocking-processes, which sync and cherry-pick read."""
     parser.add_argument(
         '--no-rebase', action='store_true',
         help='With the jj backend, leave the changes you started from where they are, instead of rebasing them '

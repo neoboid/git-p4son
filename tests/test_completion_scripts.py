@@ -7,7 +7,7 @@ import sys
 import unittest
 from importlib.resources import files
 
-from tests.helpers import isolate_jj, requires_jj, requires_shell, WorkspaceTestCase
+from tests.helpers import isolate_jj, requires, requires_jj, WorkspaceTestCase
 
 COMPLETIONS = str(files('git_p4son') / 'completions')
 CANDIDATES = ['sync\tSync the git repository with Perforce',
@@ -52,7 +52,7 @@ class HookTestCase(WorkspaceTestCase):
 
 
 @unittest.skipIf(sys.platform == 'win32', 'the bash hook is tested on POSIX')
-@requires_shell('bash')
+@requires('bash')
 @requires_jj
 class TestBashHook(HookTestCase):
     SETUPS = {'dynamic': 'eval "$(COMPLETE=bash jj)"',
@@ -95,7 +95,7 @@ class TestBashHook(HookTestCase):
 
 
 @unittest.skipIf(sys.platform == 'win32', 'the zsh hook is tested on POSIX')
-@requires_shell('zsh')
+@requires('zsh')
 @requires_jj
 class TestZshHook(HookTestCase):
     SETUPS = {'dynamic': 'eval "$(COMPLETE=zsh jj)"',
@@ -144,7 +144,7 @@ class TestZshHook(HookTestCase):
                     'print -r -- "$_comps[jj] $_git_p4son_jj_original"'), [f'_git_p4son_jj {original}'])
 
 
-@requires_shell('pwsh')
+@requires('pwsh')
 @requires_jj
 class TestPowerShellHook(HookTestCase):
     SETUPS = {'dynamic': '$env:COMPLETE = "powershell"; (& jj) | Out-String | Invoke-Expression; '

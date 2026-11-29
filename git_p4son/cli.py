@@ -23,8 +23,9 @@ from .alias import (
     alias_show_command,
 )
 from .init import init_command
-from .common import CommandError, RunError
+from .common import CommandError
 from .git import branch_name, get_workspace_dir
+from .jobs import Result, Workspace, failure_report, in_workspace, reported, job, ok, run_job, warn, workspace
 from .log import log
 from .complete import run_complete
 from .skill import skill_install_command, skill_show_command
@@ -698,8 +699,18 @@ def completion_command(args: argparse.Namespace) -> int:
 
 
 def run_command(args: argparse.Namespace) -> int:
+    """Run the command as the root job, whose result is the exit code."""
     with log.quiet(getattr(args, 'quiet', False)):
-        return _run_command(args)
+        return run_job(f'git p4son {args.command}', lambda: _result(args), root=True)
+
+
+def _result(args: argparse.Namespace) -> Result[int]:
+    exit_code = _run_command(args)
+    if exit_code != 0:
+        return warn(f'Exit code {exit_code}', exit_code, exit_code=exit_code)
+    if getattr(args, 'dry_run', False):
+        return ok('Dry run, nothing changed', 0, exit_code=0)
+    return ok('', 0, exit_code=0)
 
 
 def _run_command(args: argparse.Namespace) -> int:
@@ -715,13 +726,7 @@ def _run_command(args: argparse.Namespace) -> int:
     if not getattr(args, 'needs_workspace', True):
         return _run_handler(args)
 
-    log.heading('Finding workspace directory')
-    args.workspace_dir = get_workspace_dir()
-    if not args.workspace_dir:
-        raise CommandError(
-            'No .git directory found in the current or parent directories. '
-            'Run "git p4son init" first.')
-    log.success(args.workspace_dir)
+    args.workspace_dir = find_workspace()
 
     dry_run = getattr(args, 'dry_run', False)
     snapshots = getattr(args, 'snapshot', True)
@@ -729,10 +734,8 @@ def _run_command(args: argparse.Namespace) -> int:
     with open_backend(args.workspace_dir, args.backend_choice, snapshot=snapshots and not dry_run,
                       dry_run=snapshots and dry_run) as backend:
         args.backend = backend
-        exit_code = _run_in_workspace(args)
-    if exit_code == 0 and dry_run:
-        log.success('Dry run, nothing changed')
-    return exit_code
+        with in_workspace(Workspace(args.workspace_dir, backend)):
+            return _run_in_workspace(args)
 
 
 def _run_in_workspace(args: argparse.Namespace) -> int:
@@ -742,22 +745,8 @@ def _run_in_workspace(args: argparse.Namespace) -> int:
         check_no_interrupted_sync(args.workspace_dir)
         backend.check_on_sync_tip()
     if hasattr(args, 'base_branch'):
-        log.heading('Resolving base')
-        note = ''
-        if args.base_branch is None and getattr(args, 'implicit_base', False):
-            args.base_branch = backend.implicit_base()
-            note = f' (nearest {backend.words.branch} below)'
-        # As given, as the backends resolve it, jj to a commit and git a branch to its full ref: new records the name,
-        # update checks for one.
-        args.base_given = args.base_branch
-        args.base_branch = backend.resolve_base(args.base_branch)
-        # update checks the base it takes from the alias's record, once it has read it.
-        if getattr(args, 'implicit_base', False):
-            backend.check_base(args.base_branch, args.base_given)
-        resolved = branch_name(args.base_branch)
-        shown = resolved if args.base_given in (
-            None, resolved) else f'{args.base_given} -> {resolved}'
-        log.success(f'{shown}{note}')
+        args.base_branch, args.base_given = resolve_base(
+            args.base_branch, getattr(args, 'implicit_base', False))
 
     if getattr(args, 'no_alias', False):
         args.alias = None
@@ -773,23 +762,60 @@ def _run_in_workspace(args: argparse.Namespace) -> int:
 
     if getattr(args, 'file', None) is not None:
         args.file = os.path.join(args.invocation_dir, args.file)
-        log.heading('Reading message from file')
-        try:
-            with open(args.file, encoding='utf-8') as f:
-                args.message = f.read().strip()
-        except OSError as e:
-            raise CommandError(f'Failed to read message file: {e}') from e
-        if not args.message:
-            raise CommandError(f'Message file {args.file} is empty')
-        log.success(args.file)
+        args.message = read_message(args.file)
 
     if getattr(args, 'message_from_head', False) and args.message is None:
-        log.heading(f'Resolving message from {backend.words.message_source}')
-        args.message = backend.subject()
-        log.success(args.message)
+        args.message = message_from_head(backend.words.message_source)
 
     check_clean_workspace(args)
     return _run_handler(args)
+
+
+@job('Finding workspace directory')
+def find_workspace() -> Result[str]:
+    workspace_dir = get_workspace_dir()
+    if not workspace_dir:
+        raise CommandError(
+            'No .git directory found in the current or parent directories. '
+            'Run "git p4son init" first.')
+    return ok(workspace_dir, workspace_dir, workspace=workspace_dir)
+
+
+@job('Resolving base')
+def resolve_base(given: str | None, implicit: bool) -> Result[tuple[str, str | None]]:
+    """The base as the backend resolves it, jj to a commit and git a branch to its full ref, and as given, which new
+    records and update checks for; an implicit base is the backend's, below the change, and checked here."""
+    backend = workspace().backend
+    note = ''
+    if given is None and implicit:
+        given = backend.implicit_base()
+        note = f' (nearest {backend.words.branch} below)'
+    base: str = backend.resolve_base(given)
+    # update checks the base it takes from the alias's record, once it has read it.
+    if implicit:
+        assert given is not None
+        backend.check_base(base, given)
+    resolved = branch_name(base)
+    shown = resolved if given in (None, resolved) else f'{given} -> {resolved}'
+    return ok(f'{shown}{note}', (base, given), base=base, given=given)
+
+
+@job('Reading message from file')
+def read_message(path: str) -> Result[str]:
+    try:
+        with open(path, encoding='utf-8') as f:
+            message = f.read().strip()
+    except OSError as e:
+        raise CommandError(f'Failed to read message file: {e}') from e
+    if not message:
+        raise CommandError(f'Message file {path} is empty')
+    return ok(path, message)
+
+
+@job('Resolving message from {source}')
+def message_from_head(source: str) -> Result[str]:
+    message: str = workspace().backend.subject()
+    return ok(message, message)
 
 
 def _always(args: argparse.Namespace) -> bool:
@@ -823,6 +849,13 @@ def _run_handler(args: argparse.Namespace) -> int:
     return cast(int, args.func(args))
 
 
+def _report(error: BaseException) -> None:
+    """Report a failure the root job hasn't, as one raised before it started."""
+    if not reported(error):
+        report = failure_report(error)
+        log.error('\n'.join([*report['error'], *report['advice']]))
+
+
 def main() -> int:
     # Handle 'complete' before argparse to avoid flag/word conflicts
     if len(sys.argv) >= 2 and sys.argv[1] == 'complete':
@@ -842,19 +875,14 @@ def main() -> int:
         log.verbose_mode = args.verbose
 
         return run_command(args)
-    except KeyboardInterrupt:
-        log.error('\nOperation cancelled by user')
+    except KeyboardInterrupt as e:
+        _report(e)
         return 1
-    except RunError as e:
-        for line in e.stderr:
-            log.error(line)
-        log.error(f'Process failed with return code {e.returncode}')
-        return e.returncode
     except CommandError as e:
-        log.error(str(e))
+        _report(e)
         return e.returncode
     except Exception as e:
-        log.error(str(e))
+        _report(e)
         return 1
     finally:
         log.tree.finish()

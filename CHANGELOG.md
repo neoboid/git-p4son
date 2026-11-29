@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A run ends with a report of its result and warnings, and a failure is reported once, with the step it stopped at
+
 ## 0.15.2
 
 - Python 3.14 is supported

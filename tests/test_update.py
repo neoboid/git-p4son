@@ -12,6 +12,7 @@ from git_p4son.new import new_command
 from git_p4son.review_tools import SWARM_SHELF_DELAY
 from git_p4son.update import _step, update_command
 from tests.helpers import (
+    report,
     CHECK_REVISIONS,
     FEATURE_DESCRIPTION,
     FEATURE_OPENED,
@@ -236,6 +237,7 @@ class TestUpdateUnopened(UpdateTestCase):
         self.p4.ignored.add('gen.txt')
         self.update_fails('--per-commit', '--shelve',
                           message=r'p4 did not open 1 of 1 file in CL 101\. Leave .*\.p4ignore so p4 takes them\.\n'
+                          r'Step 1 of 2 failed at \w+ Add gen\n'
                           r'After fixing the problem, resume with: git p4son update 101 --shelve --per-commit$')
         self.assertEqual(self.p4.shelved, {})
 
@@ -321,7 +323,7 @@ class TestUpdatePerCommit(UpdateTestCase):
                     side_effect=fail_second)
         first_commit = self.git('rev-parse', 'HEAD~1')
         self.command_fails(update_command, ['update', '101', '--per-commit', '--shelve', '-b', 'main'],
-                           message=r'Step 2 of 2 failed at \w+ Replace b with c: p4 said no\n'
+                           message=r'p4 said no\nStep 2 of 2 failed at \w+ Replace b with c\n'
                                    r'After fixing the problem, resume with: '
                                    rf'{self.p4son_command} update 101 --shelve --per-commit -b {first_commit}$')
 
@@ -331,7 +333,7 @@ class TestUpdatePerCommit(UpdateTestCase):
                     side_effect=CommandError('p4 said no'))
         with captured_output(), self.assertRaises(CommandError) as raised:
             update_command(cli_args(argv, workspace_dir=self.ws, **overrides))
-        return str(raised.exception)
+        return report(raised.exception)
 
     def test_failed_first_step_resumes_with_the_message(self):
         """The description may not have been saved, so the hint passes the message on."""

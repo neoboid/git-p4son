@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from .common import CommandError, normalize_workspace_path
 from .config import get_setting
+from .jobs import Result, job, ok
 from .log import log
 from .perforce import P4ClientSpec, get_client_spec, p4_depot_root_exists
 from .words import command
@@ -47,9 +48,9 @@ class ResolvedDepot:
     client_spec: P4ClientSpec | None
 
 
-def resolve_depot_root(workspace_dir: str) -> ResolvedDepot:
+@job('Finding depot root')
+def resolve_depot_root(workspace_dir: str) -> Result[ResolvedDepot]:
     """Resolve the configured depot root; raise CommandError if there is none or it cannot be expanded."""
-    log.heading('Finding depot root')
     depot_root = get_depot_root(workspace_dir)
     if not depot_root:
         raise CommandError(
@@ -61,5 +62,4 @@ def resolve_depot_root(workspace_dir: str) -> ResolvedDepot:
                            'inside a Perforce workspace')
     if client_spec:
         depot_root = expand_depot_root(depot_root, client_spec.name)
-    log.success(depot_root)
-    return ResolvedDepot(depot_root=depot_root, client_spec=client_spec)
+    return ok(depot_root, ResolvedDepot(depot_root=depot_root, client_spec=client_spec), depot_root=depot_root)

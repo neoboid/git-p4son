@@ -169,7 +169,7 @@ class TestCatchUp(CatchUpTestCase):
         self.add_o()
         self.fail_shelve(2)
         self.command_fails(update_command, ['update', 'feat', '--shelve'],
-                           message='p4 said no\nAfter fixing the problem, run "git p4son update 102 --shelve" again')
+                           message='p4 said no\nStep 2 of 2 failed at .*\nAfter fixing the problem, run "git p4son update 102 --shelve" again')
 
     def fail_shelve(self, failing):
         """Make the edit_and_shelve call numbered failing raise, once."""

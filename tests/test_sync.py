@@ -1806,7 +1806,7 @@ class TestSyncBranch(SyncTestCase):
         self.p4.submit(101, {'d.txt': 'd1\n'})
         self.p4son_stopped_in_post_sync_hooks(
             'sync', error=CommandError('No Perforce user for $(user)'),
-            message='post-sync hooks stopped: No Perforce user for $(user)')
+            message='[warn] Running post-sync hooks: Stopped: No Perforce user for $(user)')
         self.assert_at('feature', feature)
         self.assertEqual(self.git('log', '-1', '--format=%s',
                          'main'), 'git-p4son: p4 sync //myclient/...@101')
@@ -1816,7 +1816,7 @@ class TestSyncBranch(SyncTestCase):
             join_command_line(['p4', 'user', '-o']), stderr=['Your session has expired, please login again.'])
         out = self.p4son_stopped_in_post_sync_hooks(
             'sync', 'last-synced', error=expired,
-            message='post-sync hooks stopped: p4 user -o failed with return code 1')
+            message='[warn] Running post-sync hooks: Stopped: p4 user -o failed with return code 1')
         self.assertIn('Your session has expired, please login again.', out)
 
     def test_the_sync_progress_records_the_start_branch(self):

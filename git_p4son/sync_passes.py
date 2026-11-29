@@ -352,21 +352,12 @@ def _run_post_sync_hooks(synced: int | None, last_synced: int | None, depot_root
                          backend: str) -> int:
     """Run the post-sync hooks of a sync that ended at synced; the exit code, 1 if a Ctrl-C or an error stopped them."""
     try:
-        run_hook('post-sync', workspace_dir, backend,
-                 last_synced, depot_root, synced=synced)
+        stopped = run_hook('post-sync', workspace_dir, backend,
+                           last_synced, depot_root, synced=synced) is None
     except KeyboardInterrupt:
         log.error('post-sync hooks interrupted')
         return 1
-    except RunError as error:
-        for line in error.stderr:
-            log.info(line)
-        log.error(
-            f'post-sync hooks stopped: {str(error).strip()} failed with return code {error.returncode}')
-        return 1
-    except CommandError as error:
-        log.error(f'post-sync hooks stopped: {error}')
-        return 1
-    return 0
+    return 1 if stopped else 0
 
 
 def finish_on_branch(on: OnSyncBranch, depot_root: str, last_synced: int | None,

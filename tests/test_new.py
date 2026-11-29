@@ -17,6 +17,7 @@ from git_p4son.common import CommandError
 from git_p4son.new import new_command, _steps
 from git_p4son.update import update_command
 from tests.helpers import (
+    report,
     CHECK_REVISIONS,
     FEATURE_DESCRIPTION,
     FEATURE_OPENED,
@@ -311,7 +312,7 @@ class TestNewReviewTool(NewTestCase):
         self.write_review_tool('my-tool', fail_at=1)
         with self.assertRaises(CommandError) as raised:
             self.new('--review-tool', 'my-tool', '--ignore-out-of-date')
-        hint = str(raised.exception).split(
+        hint = report(raised.exception).split(
             'Once the tool works, run: git p4son ')[1]
         self.assertIn('--ignore-out-of-date', hint)
         self.run_command(update_command, shlex.split(hint))
@@ -321,7 +322,7 @@ class TestNewReviewTool(NewTestCase):
         self.write_review_tool('my-tool', fail_at=1)
         with self.assertRaises(CommandError) as raised:
             self.new('--review-tool', 'my-tool')
-        hint = str(raised.exception).split(
+        hint = report(raised.exception).split(
             'Once the tool works, run: git p4son ')[1]
         self.run_command(update_command, shlex.split(hint))
         self.assertEqual(self.actions(), [
@@ -450,17 +451,24 @@ class TestNewPerCommit(PerCommitTestCase):
         """The record says which commits the CL includes, so the hinted update gives earlier ones no second shelf."""
         start_patch(self, 'git_p4son.cli.update_command',
                     side_effect=CommandError('p4 said no'))
-        self.new_fails(message=r'Step 2 of 2 failed at \w+ Replace b with c: p4 said no\n'
+        self.new_fails(message=r'p4 said no\nStep 2 of 2 failed at \w+ Replace b with c\n'
                                r'CL 101 exists. After fixing the problem, resume with: '
                                rf'{self.p4son_command} update my-feature --shelve --per-commit$')
         self.assert_at('feature', self.feature_head)
+
+    def test_a_step_s_failure_its_job_reported_names_the_step_and_how_to_resume(self):
+        self.p4.ignored.add('c.txt')
+        self.new_fails(message=r'p4 did not open 1 of \d+ files in CL 101\.[^\n]*\n'
+                               r'Step 2 of 2 failed at \w+ Replace b with c\n'
+                               r'CL 101 exists\. After fixing the problem, resume with: '
+                               rf'{self.p4son_command} update my-feature --shelve --per-commit$')
 
     def test_failure_before_the_changelist_exists_has_no_rerun_hint(self):
         start_patch(self, 'git_p4son.cli.new_command',
                     side_effect=CommandError('p4 said no'))
         with self.assertRaises(CommandError) as raised:
             self.new()
-        self.assertNotIn('resume', str(raised.exception))
+        self.assertNotIn('resume', report(raised.exception))
 
     def test_failure_with_force_over_an_old_alias_has_no_rerun_hint(self):
         save_changelist_alias('my-feature', '1', self.ws, force=False)
@@ -468,7 +476,7 @@ class TestNewPerCommit(PerCommitTestCase):
                     side_effect=CommandError('p4 said no'))
         with self.assertRaises(CommandError) as raised:
             self.new('--force')
-        self.assertNotIn('resume', str(raised.exception))
+        self.assertNotIn('resume', report(raised.exception))
 
 
 class TestNewPerCommitReviewTool(PerCommitTestCase):
@@ -485,7 +493,7 @@ class TestNewPerCommitReviewTool(PerCommitTestCase):
         """Run COMMAND, expecting it to fail, then the command its error says resumes it."""
         with self.assertRaises(CommandError) as raised:
             self.new()
-        hint = str(raised.exception).split('resume with: git p4son ')[1]
+        hint = report(raised.exception).split('resume with: git p4son ')[1]
         self.run_command(update_command, shlex.split(hint))
 
     def test_runs_the_tool_once_per_commit_without_sleeping(self):
@@ -506,15 +514,17 @@ class TestNewPerCommitReviewTool(PerCommitTestCase):
         self.write_review_tool('my-tool', fail_at=1)
         with self.assertRaises(CommandError) as raised:
             self.new()
-        self.assertNotIn('Once the tool works', str(raised.exception))
+        self.assertNotIn('Once the tool works', report(raised.exception))
         self.assertIn(
-            'resume with: git p4son update my-feature --shelve --per-commit', str(raised.exception))
+            'resume with: git p4son update my-feature --shelve --per-commit', report(raised.exception))
 
     def test_a_tool_that_cannot_start_gives_the_resume_hint(self):
         self.write_review_tool(
             'my-tool', command=[os.path.join(self.ws, 'no-such-program')])
-        with self.assertRaisesRegex(CommandError, 'could not start .*no-such-program.*\n.*resume with: '):
+        with self.assertRaises(CommandError) as raised:
             self.new()
+        self.assertRegex(report(
+            raised.exception), 'could not start .*no-such-program.*\n(.*\n)*.*resume with: ')
 
     def test_a_failure_in_a_later_step_resumes_at_that_commit(self):
         self.write_review_tool('my-tool', fail_at=2)
@@ -563,7 +573,7 @@ class TestNewPerCommitWithoutReview(PerCommitTestCase):
         with mock.patch('git_p4son.new.edit_and_shelve', side_effect=CommandError('p4 said no')), \
                 self.assertRaises(CommandError) as raised:
             self.run_command(new_command, self.argv('--shelve'))
-        hint = str(raised.exception).split('resume with: git p4son ')[1]
+        hint = report(raised.exception).split('resume with: git p4son ')[1]
         self.run_command(update_command, shlex.split(hint))
         self.assertEqual(self.p4.pending['101'], FEATURE_DESCRIPTION)
         self.assertEqual(len(self.shelves()), 2)
@@ -582,7 +592,8 @@ class TestNewOutOfDate(NewTestCase):
         for argv in (['--shelve'], ['--review'], ['--review', '--dry-run']):
             with self.subTest(argv=argv):
                 out = self.new_fails(*argv, message=OUT_OF_DATE)
-                self.assertIn('a.txt (have #1, head #2)', out)
+                self.assertIn(
+                    'Not at the latest revision:\n  a.txt (have #1, head #2)\n', out)
         self.assertEqual(self.p4.pending, {})
         self.assertEqual(self.p4.opened, {})
         self.assertEqual(list_changelist_aliases(self.ws), [])

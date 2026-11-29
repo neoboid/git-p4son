@@ -28,7 +28,8 @@ def new_command(args: argparse.Namespace) -> int:
     tool = _review_tool(args)
     if args.shelve or args.review:
         check_at_latest_revision(
-            args, args.base_branch, None, args.backend.revision)
+            args.workspace_dir, args.base_branch, None, args.backend.revision,
+            skip=args.ignore_out_of_date or args.per_commit_step)
     if args.per_commit:
         _new_per_commit(args, tool)
         return 0
@@ -74,8 +75,9 @@ def new_command(args: argparse.Namespace) -> int:
             changelist, '-b', args.base_given]
         rerun = shlex.join([*command().split(), 'update', *target, *(['--shelve'] if args.shelve or args.review else []),
                             *_ignore_out_of_date(args)])
-        raise CommandError(f'{error}\nCL {changelist} is created. Once fixed, run: {rerun}',
-                           error.returncode) from error
+        error.add_note(
+            f'CL {changelist} is created. Once fixed, run: {rerun}')
+        raise
     if runs_command(tool):
         try:
             push_review(args.alias, tool, changelist, first=True,
@@ -86,8 +88,9 @@ def new_command(args: argparse.Namespace) -> int:
                 raise
             rerun = shlex.join(
                 [*command().split(), 'update', args.alias, '--shelve', *_ignore_out_of_date(args)])
-            raise CommandError(f'{error}\nCL {changelist} is created and shelved. Once the tool works, run: {rerun}',
-                               error.returncode) from error
+            error.add_note(
+                f'CL {changelist} is created and shelved. Once the tool works, run: {rerun}')
+            raise
     if record is not None:
         update_record(args.alias, record, workspace_dir)
     return 0

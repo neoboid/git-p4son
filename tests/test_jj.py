@@ -1139,7 +1139,7 @@ class TestJjPerCommit(JjP4RepoTestCase):
         start_patch(self, 'git_p4son.cli.update_command',
                     side_effect=CommandError('p4 said no'))
         self.p4son_fails('review', 'feat', '-m', 'Feature', '-b', 'main',
-                         message=r'Step 2 of 3 failed at \w+ Replace b with c: p4 said no')
+                         message=r'p4 said no\nStep 2 of 3 failed at \w+ Replace b with c')
         self.assert_restored(working, {**self.FILES, 'd.txt': 'd1\n'})
 
     def test_a_failing_restore_keeps_the_step_error_and_names_the_fix(self):
@@ -1150,7 +1150,7 @@ class TestJjPerCommit(JjP4RepoTestCase):
                     side_effect=RunError('git read-tree failed'))
         head = self.describe('@-', 'commit_id')
         out = self.p4son_fails('review', 'feat', '-m', 'Feature', '-b', 'main',
-                               message='Step 2 of 2 failed at .*: p4 said no')
+                               message='p4 said no\nStep 2 of 2 failed at ')
         self.assertIn('git read-tree failed', out)
         self.assertRegex(out, r'\nNext:\n(  .*\n)*  Could not put the working change.s files back: git read-tree failed\. '
                          r'Run these before any jj command, so jj does not snapshot the files of another commit:\n'
@@ -1417,7 +1417,7 @@ class TestJjSyncFromAnywhere(JjP4RepoTestCase):
         self.p4.submit(101, {'d.txt': 'd1\n'})
         self.p4son_stopped_in_post_sync_hooks(
             'sync', error=CommandError('No Perforce user for $(user)'),
-            message='post-sync hooks stopped: No Perforce user for $(user)')
+            message='[warn] Running post-sync hooks: Stopped: No Perforce user for $(user)')
         self.assertEqual(self.describe('feat-'),
                          'git-p4son: p4 sync //myclient/...@101')
         self.assertEqual(self.describe('@-'), 'Change a')

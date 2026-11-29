@@ -7,6 +7,7 @@ from unittest import mock
 
 from git_p4son.common import CommandError, RunError
 from git_p4son.git import LocalChanges
+from git_p4son.jobs import failure_report
 from git_p4son.lib import (
     create_changelist,
     DRY_RUN_CHANGELIST,
@@ -350,23 +351,25 @@ class TestOpenChecks(unittest.TestCase):
             include_changes_in_changelist(changes, '100', '/ws', dry_run=False)
         return mock_opened
 
+    def attached(self, error):
+        return [(item['label'], item['entries']) for item in failure_report(error)['items']]
+
     def test_an_ignored_file_fails_with_how_to_leave_it_out(self):
-        with captured_output() as out, self.assertRaisesRegex(
+        with captured_output(), self.assertRaisesRegex(
                 CommandError, r'^p4 did not open 1 of 2 files in CL 100\. Leave the files p4 ignores out of the '
-                r'commits, or change \.p4ignore so p4 takes them\.$'):
+                r'commits, or change \.p4ignore so p4 takes them\.$') as raised:
             self._run(['generated.cs', 'real.txt'], {'real.txt': ('100', 'add')},
                       ['//depot/real.txt#1 - opened for add', "generated.cs - ignored file can't be added."])
-        self.assertTrue(out.getvalue().endswith(
-            'p4 did not open:\n'
-            '  generated.cs (for add)\n'
-            'p4 said:\n'
-            "  generated.cs - ignored file can't be added.\n"))
+        self.assertEqual(self.attached(raised.exception), [
+            ('p4 did not open', ['generated.cs (for add)']),
+            ('p4 said', ["generated.cs - ignored file can't be added."])])
 
     def test_a_file_opened_in_another_changelist_fails(self):
-        with captured_output() as out, self.assertRaisesRegex(
-                CommandError, r'^p4 did not open 1 of 1 file in CL 100\. Fix what p4 said\.$'):
+        with captured_output(), self.assertRaisesRegex(
+                CommandError, r'^p4 did not open 1 of 1 file in CL 100\. Fix what p4 said\.$') as raised:
             self._run(['a.txt'], {'a.txt': ('200', 'add')}, [])
-        self.assertIn('p4 did not open:\n  a.txt (for add)\n', out.getvalue())
+        self.assertEqual(self.attached(raised.exception), [
+                         ('p4 did not open', ['a.txt (for add)'])])
 
     def test_all_opened_passes(self):
         mock_opened = self._run(['new.txt'], {'new.txt': ('100', 'add')},

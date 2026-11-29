@@ -102,8 +102,8 @@ def _shelve_twice(plan: Plan, catch_up: str, changelist: str, review: Review | N
                        base_to='no step')
     except CommandError as error:
         # The record keeps the catch-up until it is included, so the same command finishes either step.
-        raise CommandError(
-            f'{error}\nAfter fixing the problem, run "{rerun}" again.', error.returncode) from error
+        error.add_note(f'After fixing the problem, run "{rerun}" again.')
+        raise
 
 
 def _new_commits(plan: Plan | None, no_edit: bool) -> list[str] | None:
@@ -170,7 +170,8 @@ def update_command(args: argparse.Namespace) -> int:
             log.success('Below the change, and on the sync branch or above it')
         if args.shelve:
             check_at_latest_revision(
-                args, None if args.no_edit else args.base_branch, changelist, revision)
+                args.workspace_dir, None if args.no_edit else args.base_branch, changelist, revision,
+                skip=args.ignore_out_of_date or args.per_commit_step)
     else:
         plan = _plan(found[1], found[0], changelist, given, args, revision)
         _warn_dropped(plan, changelist)
@@ -182,7 +183,8 @@ def update_command(args: argparse.Namespace) -> int:
             _check_per_commit(changelist, args.no_edit)
         if args.shelve:
             check_at_latest_revision(
-                args, None if args.no_edit else plan.start, changelist, revision)
+                args.workspace_dir, None if args.no_edit else plan.start, changelist, revision,
+                skip=args.ignore_out_of_date or args.per_commit_step)
         if args.shelve and not args.no_edit:
             if _catch_up(plan, args, workspace_dir):
                 revision = args.backend.revision

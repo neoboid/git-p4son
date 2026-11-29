@@ -331,14 +331,14 @@ class TestReviewToolCommand(P4RepoTestCase):
     def test_list_marks_the_default(self):
         self.p4son('review-tool', 'default', 'my-tool')
         self.assertEqual(self.report('list'),
-                         '# Review tools\nswarm, built in\nmy-tool, default\n')
+                         '# Review tools\nTools:\n  swarm    built in\n  my-tool  default\n[ok] 2 review tools\n')
 
     def test_without_an_action_lists_the_tools_and_shows_the_current_alias(self):
         self.p4son('review-tool', 'set', 'my-tool')
-        self.assertEqual(self.report(), '# Review tools\nswarm, built in, default\nmy-tool\n'
-                         '\n# Review tool of alias feature\n[ok] my-tool, review started\n')
+        self.assertEqual(self.report(), '# Review tools\nTools:\n  swarm    built in, default\n  my-tool\n'
+                         '[ok] 2 review tools\n\n# Review tool of alias feature\n[ok] my-tool, review started\n')
 
     def test_without_an_action_and_no_current_alias_only_lists(self):
         self.git('switch', '-q', '-c', 'lonely')
         self.assertEqual(
-            self.report(), '# Review tools\nswarm, built in, default\nmy-tool\n')
+            self.report(), '# Review tools\nTools:\n  swarm    built in, default\n  my-tool\n[ok] 2 review tools\n')

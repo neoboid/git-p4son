@@ -10,7 +10,9 @@ from .common import CommandError, run_interactive
 from .words import command
 from .config import ConfigError, load_config, set_setting_in_place
 from .configured_command import PERFORCE_VARIABLES, check_command_table, command_line
-from .log import log
+from .jobs import Result, job, ok, run_job, show, workspace
+from .log import plural
+from .report import Table
 
 SWARM = 'swarm'
 
@@ -102,12 +104,15 @@ def run_review_tool(tool: str, changelist: str, *, first: bool, workspace_dir: s
     """Run the review tool's command with its new or update arguments from the workspace root, after a shelve.
 
     The first run creates the review, until one succeeds. Raises CommandError when the tool fails or can't be run."""
-    log.heading(f'Running review tool {tool}')
+    run_job(f'Running review tool {tool}',
+            lambda: _run_review_tool(tool, changelist, first, workspace_dir, dry_run))
+
+
+def _run_review_tool(tool: str, changelist: str, first: bool, workspace_dir: str, dry_run: bool) -> Result[None]:
     config = review_tool_config(tool, workspace_dir)
     if dry_run:
         target = f'CL {changelist}' if changelist.isdigit() else 'the new CL'
-        log.success(f'Would run review tool {tool} for {target}')
-        return
+        return ok(f'Would run review tool {tool} for {target}')
     command = command_line([*config['command'], *config.get('new' if first else 'update', [])],
                            {'changelist': changelist}, workspace_dir)
     try:
@@ -118,7 +123,7 @@ def run_review_tool(tool: str, changelist: str, *, first: bool, workspace_dir: s
     if result.returncode != 0:
         raise CommandError(
             f'Review tool {tool} failed for CL {changelist}, with exit code {result.returncode}')
-    log.success(f'Ran review tool {tool} for CL {changelist}')
+    return ok(f'Ran review tool {tool} for CL {changelist}', tool=tool, changelist=changelist, created=first)
 
 
 def push_review(alias: str, tool: str, changelist: str, *, first: bool, workspace_dir: str, dry_run: bool) -> None:
@@ -129,14 +134,14 @@ def push_review(alias: str, tool: str, changelist: str, *, first: bool, workspac
         mark_review_started(alias, workspace_dir)
 
 
-def _list(workspace_dir: str) -> None:
-    """Print the review tools, marking the built-in one and the default."""
-    log.heading('Review tools')
+@job('Review tools')
+def _list(workspace_dir: str) -> Result[None]:
+    """Show the review tools, marking the built-in one and the default."""
     default = default_review_tool(workspace_dir)
-    for tool in review_tool_names(workspace_dir):
-        notes = (['built in'] if tool == SWARM else []) + \
-            (['default'] if tool == default else [])
-        log.info(', '.join([tool, *notes]))
+    tools = review_tool_names(workspace_dir)
+    show(Table('Tools', [[tool, ', '.join((['built in'] if tool == SWARM else []) +
+                                          (['default'] if tool == default else []))] for tool in tools]))
+    return ok(plural(len(tools), 'review tool'))
 
 
 def _describe(review: Review | None) -> str:
@@ -148,16 +153,39 @@ def _describe(review: Review | None) -> str:
     return f'{review.tool}, review {"started" if review.started else "not started"}'
 
 
-def _show(alias: str, workspace_dir: str) -> None:
-    log.heading(f'Review tool of alias {alias}')
-    log.success(_describe(alias_review(alias, workspace_dir)))
+@job('Review tool of alias {alias}')
+def _show(alias: str, workspace_dir: str) -> Result[None]:
+    return ok(_describe(alias_review(alias, workspace_dir)))
 
 
-def _current_alias(args: argparse.Namespace) -> str | None:
+@job('Setting the review tool of alias {alias}')
+def _set(alias: str, tool: str, workspace_dir: str) -> Result[None]:
+    check_review_tool(tool, workspace_dir)
+    set_review_tool(alias, tool, workspace_dir)
+    return ok(_describe(Review(alias, tool, True)))
+
+
+@job('Setting the default review tool')
+def _set_default(tool: str, workspace_dir: str) -> Result[None]:
+    check_review_tool(tool, workspace_dir)
+    set_setting_in_place(workspace_dir, _SECTION, _DEFAULT, tool)
+    return ok(tool)
+
+
+@job('Default review tool')
+def _default(workspace_dir: str) -> Result[None]:
+    return ok(default_review_tool(workspace_dir))
+
+
+@job('Finding the current alias')
+def _current_alias() -> Result[str | None]:
     """The alias the branch keyword names, if it exists."""
+    workspace_dir = workspace().dir
     alias = alias_for_branch_or_none(
-        args.backend, args.workspace_dir, new_alias=False)
-    return alias if alias is not None and changelist_alias_exists(alias, args.workspace_dir) else None
+        workspace().backend, workspace_dir, new_alias=False)
+    if alias is not None and changelist_alias_exists(alias, workspace_dir):
+        return Result('ok', alias, alias)
+    return Result('ok', 'No current alias', None)
 
 
 def review_tool_command(args: argparse.Namespace) -> int:
@@ -165,27 +193,16 @@ def review_tool_command(args: argparse.Namespace) -> int:
     workspace_dir = args.workspace_dir
     action = args.review_tool_action
     if action == 'set':
-        check_review_tool(args.tool, workspace_dir)
-        log.heading(f'Setting the review tool of alias {args.alias}')
-        set_review_tool(args.alias, args.tool, workspace_dir)
-        log.success(_describe(Review(args.alias, args.tool, True)))
+        _set(args.alias, args.tool, workspace_dir)
     elif action == 'show':
         _show(args.alias, workspace_dir)
     elif action == 'default' and args.tool is not None:
-        check_review_tool(args.tool, workspace_dir)
-        log.heading('Setting the default review tool')
-        set_setting_in_place(workspace_dir, _SECTION, _DEFAULT, args.tool)
-        log.success(args.tool)
+        _set_default(args.tool, workspace_dir)
     elif action == 'default':
-        log.heading('Default review tool')
-        log.success(default_review_tool(workspace_dir))
+        _default(workspace_dir)
     else:
-        alias = None
-        if action != 'list':
-            # Found first, so the commands it logs don't land inside the list.
-            log.heading('Finding the current alias')
-            alias = _current_alias(args)
-            log.success(alias or 'No current alias')
+        # Found first, so the commands it runs don't land inside the list.
+        alias = _current_alias() if action != 'list' else None
         _list(workspace_dir)
         if alias is not None:
             _show(alias, workspace_dir)

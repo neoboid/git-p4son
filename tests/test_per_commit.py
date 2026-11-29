@@ -5,7 +5,7 @@ import unittest
 from git_p4son.git_backend import GitBackend
 from git_p4son.common import CommandError, RunError
 from git_p4son.per_commit import run_per_commit
-from tests.helpers import captured_output, GitRepoTestCase, start_patch
+from tests.helpers import captured_output, GitRepoTestCase, report, start_patch
 
 
 class TestRunPerCommit(GitRepoTestCase):
@@ -125,7 +125,7 @@ class TestRunPerCommit(GitRepoTestCase):
         error = self.step_fails(message='M')
         first = f"{self.git('rev-parse', '--short=7', 'HEAD~1')} First commit"
         main = self.git('rev-parse', 'main')
-        self.assertEqual(str(error), f'Step 1 of 2 failed at {first}: p4 said no\n'
+        self.assertEqual(report(error), f'p4 said no\nStep 1 of 2 failed at {first}\n'
                          'After fixing the problem, resume with: '
                          f'git p4son update rest --per-commit --message=M -b {main}')
         self.assertEqual(error.returncode, 3)
@@ -136,23 +136,24 @@ class TestRunPerCommit(GitRepoTestCase):
         self.errors['first'] = CommandError('no')
         error = self.step_fails(message='M', message_file='/tmp/msg.txt')
         main = self.git('rev-parse', 'main')
-        self.assertTrue(str(error).endswith(
+        self.assertTrue(report(error).endswith(
             f'git p4son update rest --per-commit -F /tmp/msg.txt -b {main}'), error)
 
     def test_failing_later_step_resumes_after_the_last_commit_that_worked(self):
         self.errors['rest'] = CommandError('no')
         error = self.step_fails(message='M')
         first = self.git('rev-parse', 'HEAD~1')
-        self.assertTrue(str(error).endswith(
+        self.assertTrue(report(error).endswith(
             f'resume with: git p4son update rest --per-commit -b {first}'), error)
         self.assert_at('feature', self.feature_head)
 
     def test_resumable_adds_a_note_or_stops_the_hint(self):
         self.errors['rest'] = CommandError('no')
         self.assertIn('\nCL 9 exists. After fixing the problem, resume with:',
-                      str(self.step_fails(resumable=lambda: 'CL 9 exists.')))
-        self.assertRegex(str(self.step_fails(resumable=lambda: None)),
-                         r'^Step 2 of 2 failed at \w+ Second commit: no$')
+                      report(self.step_fails(resumable=lambda: 'CL 9 exists.')))
+        self.errors['rest'] = CommandError('no')
+        self.assertRegex(report(self.step_fails(resumable=lambda: None)),
+                         r'^no\nStep 2 of 2 failed at \w+ Second commit$')
 
     def test_dry_run_prints_the_plan_without_checking_out(self):
         out = self.run_steps(dry_run=True, message='Line one\nLine two')
@@ -173,7 +174,7 @@ class TestRunPerCommit(GitRepoTestCase):
         start_patch(self, 'git_p4son.git_backend.switch_branch',
                     side_effect=RunError('git switch failed'))
         self.errors['first'] = CommandError('p4 said no')
-        with captured_output() as out, self.assertRaisesRegex(CommandError, 'Step 1 of 2 failed at .*: p4 said no'):
+        with captured_output() as out, self.assertRaisesRegex(CommandError, '^p4 said no$'):
             run_per_commit(['update', 'first'], ['update', 'rest'], 'main', self.ws, GitBackend(self.ws),
                            sleep=None, dry_run=False)
         self.assertIn('git switch failed', out.getvalue())

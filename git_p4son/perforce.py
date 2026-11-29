@@ -16,7 +16,9 @@ from .common import (
     run_output_start,
     run_with_stream_output,
 )
+from .jobs import show
 from .log import log, plural
+from .report import Items
 
 
 # The output parsing matches p4's English messages, so ask for those whatever P4LANGUAGE says.
@@ -440,9 +442,7 @@ def run_p4_batch(p4_args: list[str], filenames: list[str], summary: str,
     """List filenames under summary, then run one p4 command over them all; returns p4's output lines."""
     if not filenames:
         return []
-    log.info(f'{summary}:')
-    for filename in filenames:
-        log.info(f'  {filename}')
+    show(Items(summary, filenames))
     result = _run_file_list(p4_args, filenames, workspace_dir, dry_run=dry_run,
                             fail_on_returncode=fail_on_returncode)
     return result.stdout + result.stderr
@@ -695,10 +695,8 @@ def p4_sync_preview(revision: str, depot_root: str, workspace_dir: str) -> list[
     result = _run_p4_sync(['-n', f'{depot_root}/...{revision}'],
                           workspace_dir, P4SyncOutputProcessor())
 
-    files = [entry for entry in map(parse_p4_sync_entry, result.stdout)
-             if entry is not None]
-    log.success(f'{plural(len(files), "file")} would be synced')
-    return files
+    return [entry for entry in map(parse_p4_sync_entry, result.stdout)
+            if entry is not None]
 
 
 class P4SyncClobberError(RunError):
@@ -709,8 +707,9 @@ class P4SyncClobberError(RunError):
         self.refused = refused
 
 
-def p4_sync(revision: str, depot_root: str, workspace_dir: str) -> None:
-    """Sync the depot root to revision, such as @123, or @=123 for only the files changelist 123 submitted.
+def p4_sync(revision: str, depot_root: str, workspace_dir: str) -> str:
+    """Sync the depot root to revision, such as @123, or @=123 for only the files changelist 123 submitted; returns
+    p4's summary of it.
 
     Raises P4SyncClobberError when noclobber refused writable files.
     """
@@ -725,4 +724,4 @@ def p4_sync(revision: str, depot_root: str, workspace_dir: str) -> None:
             raise
         log.info(output_processor.get_summary())
         raise P4SyncClobberError(e, refused) from e
-    log.success(output_processor.get_summary())
+    return output_processor.get_summary()

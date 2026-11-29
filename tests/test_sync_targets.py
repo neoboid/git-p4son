@@ -145,7 +145,8 @@ class TestResolveSyncTarget(WorkspaceTestCase):
                 self.assertRaisesRegex(CommandError, 'Sync target latest-safe printed the output above, not a '
                                                      'changelist number'):
             resolve_sync_target('latest-safe', 100, '//myclient', self.ws)
-        self.assertIn('CL 12345\nmaybe\n', out.getvalue())
+        self.assertIn(
+            'Printed:\n  CL 12345\n  maybe\n[failed]', out.getvalue())
 
     def test_no_output(self):
         self.write_sync_target('latest-safe', '\n')

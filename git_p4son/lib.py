@@ -1,6 +1,5 @@
 """Bridge functions that combine git and Perforce operations."""
 
-import argparse
 import os
 from typing import Callable, NamedTuple
 
@@ -13,6 +12,8 @@ from .git import (
     get_local_changes,
     get_tracked_files,
 )
+from .jobs import Result, attach, job, ok, run_job, show
+from .report import Files, Items
 from .log import log, plural
 from .perforce import (
     describe_changelist,
@@ -41,16 +42,14 @@ from .words import command
 DRY_RUN_CHANGELIST = '<changelist>'
 
 
-def check_git_workspace_clean(workspace_dir: str) -> None:
-    """Raise CommandError, after listing them, if the git workspace has uncommitted changes."""
-    log.heading('Checking git workspace')
+@job('Checking git workspace')
+def check_git_workspace_clean(workspace_dir: str) -> Result[None]:
+    """Raise CommandError, with the files in its report, if the git workspace has uncommitted changes."""
     dirty_files = get_dirty_files(workspace_dir)
     if dirty_files:
-        for filename, change in dirty_files:
-            log.file_change(filename, change)
-        raise CommandError('Workspace is not clean. '
-                           'Commit or stash the changes above first.')
-    log.success('Clean')
+        raise attach(CommandError('Workspace is not clean. Commit or stash the changes above first.'),
+                     Files('Uncommitted changes', dirty_files))
+    return ok('Clean')
 
 
 def check_own_pending(changelist: str, workspace_dir: str) -> None:
@@ -187,15 +186,18 @@ def _revisions(file: OutOfDate) -> str:
     return f'have #{file.have}, head #{file.head}'
 
 
-def check_at_latest_revision(args: argparse.Namespace, base_branch: str | None, changelist: str | None,
-                             revision: str) -> None:
+def check_at_latest_revision(workspace_dir: str, base_branch: str | None, changelist: str | None,
+                             revision: str, *, skip: bool) -> None:
     """Raise CommandError, after listing them, if files opened in changelist, or of the change since base_branch when
-    given, aren't at the latest revision; --ignore-out-of-date and per-commit steps skip the check."""
+    given, aren't at the latest revision; skip, for --ignore-out-of-date and per-commit steps, skips the check."""
     # The steps of a per-commit run, or of the shelves at an update's catch-up, leave it to the run's own check.
-    if args.ignore_out_of_date or args.per_commit_step:
-        return
-    workspace_dir = args.workspace_dir
-    log.heading('Checking files are at the latest revision')
+    if not skip:
+        _check_latest(workspace_dir, base_branch, changelist, revision)
+
+
+@job('Checking files are at the latest revision')
+def _check_latest(workspace_dir: str, base_branch: str | None, changelist: str | None,
+                  revision: str) -> Result[None]:
     files = []
     if base_branch is not None:
         changes = get_local_changes(base_branch, workspace_dir, revision)
@@ -211,7 +213,7 @@ def check_at_latest_revision(args: argparse.Namespace, base_branch: str | None, 
             log.info(f'{file.path} ({_revisions(file)})')
         raise CommandError(f'Files in the change are not at the latest revision. Run "{command()} sync", rebase the '
                            'change onto it and try again, or pass --ignore-out-of-date to shelve anyway.')
-    log.success(f'{plural(len(files), "file")} at the latest revision')
+    return ok(f'{plural(len(files), "file")} at the latest revision', files=len(files))
 
 
 class _Move(NamedTuple):
@@ -317,31 +319,49 @@ def edit_and_shelve(changelist: str, base_branch: str, workspace_dir: str, *,
 
     The working files are left as they are."""
     if edit:
-        log.heading('Opening files for edit')
-        changes = get_local_changes(base_branch, workspace_dir, revision)
-        opened = include_changes_in_changelist(
-            changes, changelist, workspace_dir, dry_run)
-        log.success(f'Would open {plural(opened, "file")}' if dry_run
-                    else f'Opened {plural(opened, "file")}')
-
+        open_changes(changelist, base_branch, workspace_dir, dry_run, revision)
         revert_unchanged_files(changelist, workspace_dir, dry_run, revision)
-
     if shelve:
         name = _changelist_name(changelist)
-        log.heading(f'Shelving {name}')
-        p4_shelve_changelist(changelist, workspace_dir, dry_run=dry_run)
-        log.success(f'Would shelve {name}' if dry_run else f'Shelved {name}')
+        run_job(f'Shelving {name}', lambda: _shelve(
+            changelist, name, workspace_dir, dry_run))
+
+
+@job('Opening files for edit')
+def open_changes(changelist: str, base_branch: str, workspace_dir: str, dry_run: bool,
+                 revision: str) -> Result[int]:
+    """Open the changes in revision since base_branch in changelist; returns how many files."""
+    changes = get_local_changes(base_branch, workspace_dir, revision)
+    opened = include_changes_in_changelist(
+        changes, changelist, workspace_dir, dry_run)
+    return ok(f'Would open {plural(opened, "file")}' if dry_run else f'Opened {plural(opened, "file")}', opened,
+              changelist=changelist, files=opened)
+
+
+def _shelve(changelist: str, name: str, workspace_dir: str, dry_run: bool) -> Result[None]:
+    p4_shelve_changelist(changelist, workspace_dir, dry_run=dry_run)
+    return ok(f'Would shelve {name}' if dry_run else f'Shelved {name}', changelist=changelist)
 
 
 def revert_unchanged_files(changelist: str, workspace_dir: str,
                            dry_run: bool, revision: str = 'HEAD') -> None:
-    """Revert files in a changelist that are no longer part of the change in revision.
+    """Revert files in a changelist that are no longer part of the change in revision, then, in writable mode, make
+    the tracked ones writable again.
 
     Requires a clean git workspace."""
-    log.heading('Reverting unchanged files')
+    reverted, tracked = _revert_unchanged(
+        changelist, workspace_dir, dry_run, revision)
+    if reverted and not dry_run and is_writable_mode(workspace_dir):
+        _make_writable(reverted, tracked, workspace_dir)
+
+
+@job('Reverting unchanged files')
+def _revert_unchanged(changelist: str, workspace_dir: str, dry_run: bool,
+                      revision: str) -> Result[tuple[list[str], set[str]]]:
+    """Revert the files of changelist no longer part of the change in revision; returns the reverted paths git
+    tracks, which p4 leaves read-only, and the tracked paths."""
     if changelist == DRY_RUN_CHANGELIST:
-        log.success('Would revert the unchanged files in the new changelist')
-        return
+        return ok('Would revert the unchanged files in the new changelist', ([], set()))
 
     opened = get_opened_files_in_changelist(changelist, workspace_dir)
     tracked = get_tracked_files([path for path, _ in opened], workspace_dir,
@@ -366,20 +386,21 @@ def revert_unchanged_files(changelist: str, workspace_dir: str,
 
     reverted = p4_revert_unchanged(revert_if_unchanged, changelist,
                                    workspace_dir, dry_run)
-    for line in reverted:
-        log.info(line)
+    if reverted:
+        show(Items('Reverted as unchanged', reverted))
 
     # -k: git has the deleted files back, and the old paths of undone moves.
     run_p4_batch(['revert', '-k'], stale_deletes + stale_moves,
                  'Reverting deletes and moves no longer in the change', workspace_dir, dry_run)
 
     count = len(reverted) + len(stale_deletes) + len(stale_moves)
-    log.success(f'{plural(count, "file")} would be reverted' if dry_run
-                else f'{plural(count, "file")} reverted')
+    # The still opened ones are writable already.
+    restore = revert_if_unchanged + stale_deletes if count else []
+    return ok(f'{plural(count, "file")} would be reverted' if dry_run else f'{plural(count, "file")} reverted',
+              (restore, tracked), reverted=count)
 
-    if count and not dry_run and is_writable_mode(workspace_dir):
-        log.heading('Making reverted tracked files writable (writable mode)')
-        # p4 revert leaves files read-only; the still opened ones are writable already.
-        changed = restore_writable(revert_if_unchanged + stale_deletes,
-                                   tracked, workspace_dir)
-        log.success(f'{plural(changed, "tracked file")} made writable')
+
+@job('Making reverted tracked files writable (writable mode)')
+def _make_writable(paths: list[str], tracked: set[str], workspace_dir: str) -> Result[None]:
+    changed = restore_writable(paths, tracked, workspace_dir)
+    return ok(f'{plural(changed, "tracked file")} made writable')

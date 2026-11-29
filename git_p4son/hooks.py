@@ -8,6 +8,7 @@ from .config import ConfigError, load_config
 from .configured_command import PERFORCE_VARIABLES, SYNC_VARIABLES, check_command, check_keys, command_line, \
     sync_values
 from .hooks_migration import check_no_old_hooks
+from .jobs import Result, ok, run_job, warn
 from .log import log, plural
 
 SECTION = 'hooks'
@@ -50,7 +51,12 @@ def run_hook(hook: str, workspace_dir: str, backend: str, last_synced: int | Non
     commands = hook_commands(hook, workspace_dir)
     if not commands:
         return 0
-    log.heading(f'Running {hook} hooks')
+    return run_job(f'Running {hook} hooks', lambda: _run_hook(hook, commands, workspace_dir, backend, last_synced,
+                                                              depot_root, synced))
+
+
+def _run_hook(hook: str, commands: list[list[str]], workspace_dir: str, backend: str, last_synced: int | None,
+              depot_root: str, synced: int | None) -> Result[int]:
     values = {'backend': backend, **sync_values(last_synced, depot_root)}
     if synced is not None:
         values['synced'] = str(synced)
@@ -74,10 +80,8 @@ def run_hook(hook: str, workspace_dir: str, backend: str, last_synced: int | Non
             log.error(f'{name} failed with return code {result.returncode}')
             failed += 1
     if failed:
-        log.warning(f'{failed} of {plural(len(commands), "hook")} failed')
-    else:
-        log.success(f'{plural(len(commands), "hook")} ran')
-    return failed
+        return warn(f'{failed} of {plural(len(commands), "hook")} failed', failed, failed=failed)
+    return ok(f'{plural(len(commands), "hook")} ran', 0)
 
 
 def check_hooks(workspace_dir: str) -> None:

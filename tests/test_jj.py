@@ -1139,7 +1139,7 @@ class TestJjPerCommit(JjP4RepoTestCase):
         start_patch(self, 'git_p4son.cli.update_command',
                     side_effect=CommandError('p4 said no'))
         self.p4son_fails('review', 'feat', '-m', 'Feature', '-b', 'main',
-                         message=r'Step 2 of 3 failed at \w+ Replace b with c: p4 said no')
+                         message=r'p4 said no\nStep 2 of 3 failed at \w+ Replace b with c')
         self.assert_restored(working, {**self.FILES, 'd.txt': 'd1\n'})
 
     def test_a_failing_restore_keeps_the_step_error_and_names_the_fix(self):
@@ -1150,7 +1150,7 @@ class TestJjPerCommit(JjP4RepoTestCase):
                     side_effect=RunError('git read-tree failed'))
         head = self.describe('@-', 'commit_id')
         out = self.p4son_fails('review', 'feat', '-m', 'Feature', '-b', 'main',
-                               message='Step 2 of 2 failed at .*: p4 said no')
+                               message='p4 said no\nStep 2 of 2 failed at ')
         self.assertIn('git read-tree failed', out)
         self.assertRegex(out, rf'git update-ref --no-deref HEAD {head}\n'
                          rf'git( -c core\.autocrlf=\w+)? read-tree -u --reset {working}\n'

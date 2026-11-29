@@ -831,8 +831,8 @@ class TestMergeDeletedLocally(unittest.TestCase):
                              base_path=None)], ws, temp_root)
             with open(path) as f:
                 self.assertEqual(f.read(), 'from perforce')
-        self.assertIn('[warn] 1 file deleted locally but modified in Perforce\n',
-                      out.getvalue())
+        self.assertIn('1 file deleted locally but modified in Perforce:\n  a.cpp\n'
+                      '[warn] Manually review changes and commit when ready\n', out.getvalue())
 
 
 class TestReportNotSynced(unittest.TestCase):
@@ -844,7 +844,7 @@ class TestReportNotSynced(unittest.TestCase):
         self.assertEqual(
             out.getvalue().lstrip('\n'),
             '# Git-ignored writable files overwritten by p4 (clobber enabled)\n'
-            'a.log\nb.log\n'
+            'Overwritten:\n  a.log\n  b.log\n'
             '[warn] 2 files overwritten\n')
 
     def test_nothing_to_report_prints_nothing(self):

@@ -244,7 +244,7 @@ class SyncTestCase(P4RepoTestCase):
 
     def listed_under(self, out, heading):
         """The lines logged under heading, up to the next heading."""
-        return out.split(heading, 1)[1].split('\n# ', 1)[0].splitlines()
+        return [line.strip() for line in out.split(heading, 1)[1].split('\n# ', 1)[0].splitlines()]
 
     def hook_log(self):
         """A file outside the workspace for hooks to append to, and a reader for it."""
@@ -877,7 +877,7 @@ class TestSyncPutsRight(SyncTestCase):
         self.assertNotIn('changed since the interrupted sync', out)
         merged = self.listed_under(
             out, 'Merging the changes made while the sync was interrupted')
-        self.assertIn('[warn] 1 file merged with conflicts', merged)
+        self.assertIn('1 file merged with conflicts:', merged)
         self.assertEqual(merged.count('b.txt'), 1)
         self.assertIn('<<<<<<<', self.read('b.txt'))
 

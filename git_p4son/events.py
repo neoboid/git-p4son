@@ -28,24 +28,21 @@ class Sink(Protocol):
 
 @dataclass(eq=False)
 class Node:
-    """A job in the tree; legacy nodes are the steps log.heading opens for code not yet written as jobs."""
+    """A job in the tree."""
     id: int
     parent: 'Node | None'
     title: str
     depth: int
-    legacy: bool
     root: bool = False
     shape: Shape | None = None
-    open_legacy: 'Node | None' = None
 
     @property
     def chain(self) -> list['Node']:
-        """The jobs from below the root down to this one, leaving out legacy steps."""
+        """The jobs from below the root down to this one."""
         node: Node | None = self
         nodes = []
         while node is not None and node.depth >= 0 and not node.root:
-            if not node.legacy:
-                nodes.append(node)
+            nodes.append(node)
             node = node.parent
         return nodes[::-1]
 
@@ -70,15 +67,10 @@ class Tree:
         self._lock = threading.RLock()
         self._ids = itertools.count(1)
         self._start = time.monotonic()
-        self._top = Node(0, None, '', -1, legacy=False)
+        self._top = Node(0, None, '', -1)
 
     def _here(self) -> Node:
         return current.get() or self._top
-
-    def _target(self) -> Node:
-        """The node an event lands in: the open legacy step of the current job, else the job itself."""
-        here = self._here()
-        return here.open_legacy or here
 
     def _send(self, kind: str, node: Node, quiet: bool, **data: Any) -> None:
         event = Event(kind, node.id, node.parent.id if node.parent else None, node.depth, quiet,
@@ -89,7 +81,7 @@ class Tree:
 
     def _shape(self, node: Node, shape: Shape, quiet: bool) -> None:
         """Record what node does, refusing in strict mode, or reporting, a job that both runs commands and jobs."""
-        if node is self._top or node.legacy:
+        if node is self._top:
             return
         if node.shape is None:
             node.shape = shape
@@ -104,49 +96,28 @@ class Tree:
         self._send('violation', node, quiet, text=message)
 
     def depth(self) -> int:
-        """The depth of the open step, where the next event goes."""
-        return self._target().depth
+        """The depth of the running job, where the next event goes."""
+        return self._here().depth
 
     def emit(self, kind: str, quiet: bool, **data: Any) -> None:
-        """Send an event to the open step; a command marks the job that runs it as a leaf."""
-        target = self._target()
+        """Send an event to the running job; a command marks it as a leaf."""
+        target = self._here()
         if kind == 'command':
             self._shape(target, 'leaf', quiet)
         self._send(kind, target, quiet, **data)
 
-    def annotate(self, kind: str, quiet: bool, **data: Any) -> None:
-        """Send an event about the current job itself, such as its context, past any legacy step open in it."""
-        self._send(kind, self._here(), quiet, **data)
-
-    def start_job(self, title: str, quiet: bool, legacy: bool = False, root: bool = False) -> Node:
-        """Open a job under the current one, closing the legacy step open there first; root marks the command's own
-        job, which a frontend may show as the run rather than a step."""
+    def start_job(self, title: str, quiet: bool, root: bool = False) -> Node:
+        """Open a job under the current one; root marks the command's own job, which a frontend may show as the run
+        rather than a step."""
         parent = self._here()
-        self._close_legacy(parent, quiet)
         self._shape(parent, 'composite', quiet)
         node = Node(next(self._ids), parent if parent is not self._top else None,
-                    title, parent.depth + 1, legacy, root)
+                    title, parent.depth + 1, root)
         self._send('job_start', node, quiet, title=title,
-                   legacy=legacy, **({'root': True} if root else {}))
-        if legacy:
-            parent.open_legacy = node
+                   **({'root': True} if root else {}))
         return node
 
-    def end_job(self, node: Node, status: str | None, message: str, quiet: bool, **data: Any) -> None:
-        """Close a job with its result, after the legacy step still open in it."""
-        self._close_legacy(node, quiet)
+    def end_job(self, node: Node, status: str, message: str, quiet: bool, **data: Any) -> None:
+        """Close a job with its result."""
         self._send('job_end', node, quiet, status=status,
                    message=message, **data)
-
-    def heading(self, title: str, quiet: bool) -> None:
-        """Open a legacy step, as log.heading does for code not yet written as jobs."""
-        self.start_job(title, quiet, legacy=True)
-
-    def _close_legacy(self, node: Node, quiet: bool) -> None:
-        if node.open_legacy is not None:
-            legacy, node.open_legacy = node.open_legacy, None
-            self._send('job_end', legacy, quiet, status=None, message='')
-
-    def finish(self) -> None:
-        """Close the legacy step open at the top, at the end of the run."""
-        self._close_legacy(self._top, False)

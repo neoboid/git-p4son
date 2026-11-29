@@ -70,14 +70,6 @@ class Log:
         finally:
             self.quiet_mode = previous
 
-    def heading(self, text: str) -> None:
-        """Open a step, for code not yet written as jobs."""
-        self.tree.heading(text, self.quiet_mode)
-
-    def success(self, text: str) -> None:
-        """Log an [ok] status line."""
-        self.tree.emit('status', self.quiet_mode, status='ok', text=text)
-
     def warning(self, text: str) -> None:
         """Log a [warn] status line."""
         self.tree.emit('status', self.quiet_mode, status='warn', text=text)

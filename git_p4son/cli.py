@@ -887,8 +887,6 @@ def main() -> int:
     except Exception as e:
         _report(e)
         return 1
-    finally:
-        log.tree.finish()
 
 
 if __name__ == '__main__':

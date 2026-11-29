@@ -10,7 +10,8 @@ import time
 import unittest
 from unittest import mock
 
-from git_p4son.log import Log, _truncate_to_terminal_width, plural
+from git_p4son.jobs import ok, run_job
+from git_p4son.log import Log, _truncate_to_terminal_width, log, plural
 from tests.helpers import stray_lines
 
 
@@ -83,9 +84,9 @@ class TestMessageDuringCommand(unittest.TestCase):
         self.assertEqual(self.run_command(lambda log: log.info('All files up to date')),
                          ['> p4 sync -n //ws/...@100', 'All files up to date', 'after'])
 
-    def test_a_warning_and_a_success_too(self):
-        self.assertEqual(self.run_command(lambda log: (log.warning('Unparsable line: x'), log.success('done'))),
-                         ['> p4 sync -n //ws/...@100', '[warn] Unparsable line: x', '[ok] done', 'after'])
+    def test_a_warning_too(self):
+        self.assertEqual(self.run_command(lambda log: log.warning('Unparsable line: x')),
+                         ['> p4 sync -n //ws/...@100', '[warn] Unparsable line: x', 'after'])
 
     def test_a_command_line_left_open_without_a_spinner(self):
         self.assertEqual(self.run_command(lambda log: log.info('message'), spin=False),
@@ -210,13 +211,13 @@ class TestStrayLines(unittest.TestCase):
         output = '# Step\n[warn] careful\n>  git a\nfile.txt\n>  git b\n[ok] done\n'
         self.assertEqual(stray_lines(output), [])
 
-    def test_it_reads_the_lines_log_prints(self):
-        out = io.StringIO()
-        log = Log()
-        with contextlib.redirect_stdout(out):
-            log.heading('Step')
+    def test_it_reads_the_lines_a_job_prints(self):
+        def step():
             log.command('git a')
-            log.success('done')
+            return ok('done')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run_job('Step', step)
             log.command('git b')
             log.info('a.txt')
         self.assertEqual(stray_lines(out.getvalue()), ['> git b', 'a.txt'])

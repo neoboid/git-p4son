@@ -1182,11 +1182,37 @@ alias name instead.
 ## Output
 
 A command runs as a series of steps, each a heading, the git and p4 commands it runs, and a status line: `[ok]`,
-`[warn]`, or `[failed]` for the step that stopped the run. The run ends with a report, `# git p4son <command> done`,
-when there is something to repeat: the command's result and every warning the run gave, with its step. A run that
-fails reports to stderr instead, under `# git p4son <command> failed`: the step that failed under `Job stack:`, with
-the steps it ran in, the error, and under `Next:` what to do, such as the command that resumes an interrupted
-`update --per-commit`.
+`[warn]`, or `[failed]` for the step that stopped the run. A step can list what it found, such as files or
+changelists, before its status line. A step made of other steps, such as a sync's passes, gets a heading of its own
+again when they are done, with its status line.
+
+The run ends with a report:
+
+```
+# git p4son sync done
+Syncing 3 changelists
+  Synced:
+    CL 101  split      1 file  394f111
+    CL 102  split      1 file  e35b443
+    CL 104  specified  1 file  a989fd9
+[ok] Synced to CL 104
+```
+
+It repeats the lists worth a second look, such as the commits a sync made or files with merge conflicts, under the
+steps that gave them, then the command's result and every warning the run gave, with its step. A run that fails
+reports to stderr instead: what the steps before it did, the step that failed under the steps it ran in, with what
+they knew of the failure, the error, and under `Next:` what to do, such as the command that resumes an interrupted
+`update --per-commit`:
+
+```
+# git p4son sync failed
+Job stack:
+  Sync
+  Checking files opened in Perforce
+    Opened and tracked by git:
+      ~ a.txt
+    [err] Workspace has p4-opened files tracked by git. Revert them first: ...
+```
 
 ## Configuration
 
@@ -1646,7 +1672,8 @@ without reinstalling. This is also handy if you want to auto-update git-p4son wh
 git-p4son only uses Python standard library modules - no additional packages are required.
 
 Run the tests with `python -m pytest tests/` (`pip install pytest`). With `pytest-xdist` installed, add
-`-n auto --maxprocesses 8` to run them in parallel, which is about three times faster.
+`-n auto --maxprocesses 8` to run them in parallel, which is about three times faster. They fail a job that breaks a
+rule of the job tree, as described in [ARCHITECTURE.md](ARCHITECTURE.md#output-and-jobs).
 
 ### Git Hooks
 

@@ -19,8 +19,11 @@ from git_p4son.jj_lock import working_copy_lock
 from git_p4son.lock import _LOCK_ENV
 from git_p4son.changelist_store import alias_changes, load_changelist_alias
 from git_p4son.sync import sync_command
+from git_p4son.update import UpdateJob
 from tests.helpers import (
     report,
+    fail_steps,
+    patch_steps,
     captured_output, CRLF_WHITELIST_GITIGNORE, isolate_jj, jj_tracked, JjTestCase, make_run_result, P4RepoTestCase,
     recorded, requires_jj, run_jj, start_patch, WorkspaceTestCase,
 )
@@ -1131,26 +1134,28 @@ class TestJjPerCommit(JjP4RepoTestCase):
             out, rf'\[ok\] 2 commits since \w+\n\n# Finding where to return\n(>  .*\n)*\[ok\] jj change {change}\n'
             r'\n# Step 1 of 2: ')
         self.assertRegex(out, rf'\n# Returning to jj change {change}\n(>  .*\n)*\[ok\] Files of jj change {change} back\n'
+                         r'\n# Creating feat once per commit done\nCommits:\n  \w+ Change a\n  \w+ Replace b with c\n'
                          r'\[ok\] Ran 2 steps, jj p4son new feat --review, then jj p4son update feat --shelve\n'
-                         r'\n# Reconciling jj workspace\n')
+                         r'\n# Reconciling jj workspace\n(>  .*\n)*\[ok\] jj snapshotted the working copy\n'
+                         r'\n# git p4son review done\nCreating feat once per commit\n  Commits:\n    \w+ Change a\n'
+                         r'    \w+ Replace b with c\n\[ok\] Created CL 101 once per commit\n$')
 
     def test_a_failing_step_puts_the_working_change_back(self):
         working = self.add_d()
-        start_patch(self, 'git_p4son.cli.update_command',
-                    side_effect=CommandError('p4 said no'))
-        self.p4son_fails('review', 'feat', '-m', 'Feature', '-b', 'main',
-                         message=r'p4 said no\nStep 2 of 3 failed at \w+ Replace b with c')
+        patch_steps(self, UpdateJob, fail_steps(CommandError('p4 said no')))
+        out = self.p4son_fails('review', 'feat', '-m',
+                               'Feature', '-b', 'main', message='p4 said no')
+        self.assertRegex(out, r'\n# Step 2 of 3: \w+ Replace b with c\n')
         self.assert_restored(working, {**self.FILES, 'd.txt': 'd1\n'})
 
     def test_a_failing_restore_keeps_the_step_error_and_names_the_fix(self):
         working = self.working()
-        start_patch(self, 'git_p4son.cli.update_command',
-                    side_effect=CommandError('p4 said no'))
+        patch_steps(self, UpdateJob, fail_steps(CommandError('p4 said no')))
         start_patch(self, 'git_p4son.jj.Workspace.restore_working',
                     side_effect=RunError('git read-tree failed'))
         head = self.describe('@-', 'commit_id')
         out = self.p4son_fails('review', 'feat', '-m', 'Feature', '-b', 'main',
-                               message='p4 said no\nStep 2 of 2 failed at ')
+                               message='p4 said no')
         self.assertIn('git read-tree failed', out)
         self.assertRegex(out, r'\nNext:\n(  .*\n)*  Could not put the working change.s files back: git read-tree failed\. '
                          r'Run these before any jj command, so jj does not snapshot the files of another commit:\n'

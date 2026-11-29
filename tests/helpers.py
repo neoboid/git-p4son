@@ -158,6 +158,31 @@ def job_stack(error: BaseException) -> list[str]:
     return [entry['title'] for entry in failure_report(error)['stack']]
 
 
+def patch_steps(test: unittest.TestCase, job_class: type[Any], on_step: Callable[[Any], None]) -> None:
+    """Call on_step with each per-commit step of job_class before it runs, until test ends; it may raise to fail it."""
+    real = job_class.run
+
+    def run(job: Any) -> Any:
+        if job.per_commit_step:
+            on_step(job)
+        return real(job)
+    patcher = mock.patch.object(
+        job_class, 'run', autospec=True, side_effect=run)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
+def fail_steps(error: Exception, at: int | None = None) -> Callable[[Any], None]:
+    """An on_step for patch_steps that raises error at step number at, counting from 1, or at every step."""
+    calls: list[Any] = []
+
+    def on_step(job: Any) -> None:
+        calls.append(job)
+        if at is None or len(calls) == at:
+            raise error
+    return on_step
+
+
 _TestClass = TypeVar('_TestClass', bound=type[unittest.TestCase])
 
 # Author dates a second apart, as git-p4son tells commits apart by them and tests commit faster than that.

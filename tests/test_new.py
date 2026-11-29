@@ -14,10 +14,12 @@ from git_p4son.changelist_store import (
     save_changelist_alias,
 )
 from git_p4son.common import CommandError
-from git_p4son.new import new_command, _steps
-from git_p4son.update import update_command
+from git_p4son.new import NewJob, new_command
+from git_p4son.update import UpdateJob, update_command
 from tests.helpers import (
     report,
+    fail_steps,
+    patch_steps,
     CHECK_REVISIONS,
     FEATURE_DESCRIPTION,
     FEATURE_OPENED,
@@ -343,7 +345,7 @@ class TestNewReviewTool(NewTestCase):
 
 class TestSteps(unittest.TestCase):
     def commands(self, *argv):
-        return tuple(shlex.join(step) for step in _steps(cli_args(['new', '-b', 'main', *argv])))
+        return tuple(shlex.join(step) for step in NewJob.from_args(cli_args(['new', '-b', 'main', *argv])).command_lines())
 
     def test_review_shelves_each_update(self):
         self.assertEqual(self.commands('feat', '--review'),
@@ -449,31 +451,28 @@ class TestNewPerCommit(PerCommitTestCase):
 
     def test_failure_after_the_changelist_exists_says_how_to_resume(self):
         """The record says which commits the CL includes, so the hinted update gives earlier ones no second shelf."""
-        start_patch(self, 'git_p4son.cli.update_command',
-                    side_effect=CommandError('p4 said no'))
-        self.new_fails(message=r'p4 said no\nStep 2 of 2 failed at \w+ Replace b with c\n'
+        patch_steps(self, UpdateJob, fail_steps(CommandError('p4 said no')))
+        self.new_fails(message=r'^p4 said no\n'
                                r'CL 101 exists. After fixing the problem, resume with: '
                                rf'{self.p4son_command} update my-feature --shelve --per-commit$')
         self.assert_at('feature', self.feature_head)
 
     def test_a_step_s_failure_its_job_reported_names_the_step_and_how_to_resume(self):
         self.p4.ignored.add('c.txt')
-        self.new_fails(message=r'p4 did not open 1 of \d+ files in CL 101\.[^\n]*\n'
-                               r'Step 2 of 2 failed at \w+ Replace b with c\n'
-                               r'CL 101 exists\. After fixing the problem, resume with: '
-                               rf'{self.p4son_command} update my-feature --shelve --per-commit$')
+        out = self.new_fails(message=r'p4 did not open 1 of \d+ files in CL 101\.[^\n]*\n'
+                                     r'CL 101 exists\. After fixing the problem, resume with: '
+                                     rf'{self.p4son_command} update my-feature --shelve --per-commit$')
+        self.assertRegex(out, r'\n# Step 2 of 2: \w+ Replace b with c\n')
 
     def test_failure_before_the_changelist_exists_has_no_rerun_hint(self):
-        start_patch(self, 'git_p4son.cli.new_command',
-                    side_effect=CommandError('p4 said no'))
+        patch_steps(self, NewJob, fail_steps(CommandError('p4 said no')))
         with self.assertRaises(CommandError) as raised:
             self.new()
         self.assertNotIn('resume', report(raised.exception))
 
     def test_failure_with_force_over_an_old_alias_has_no_rerun_hint(self):
         save_changelist_alias('my-feature', '1', self.ws, force=False)
-        start_patch(self, 'git_p4son.cli.new_command',
-                    side_effect=CommandError('p4 said no'))
+        patch_steps(self, NewJob, fail_steps(CommandError('p4 said no')))
         with self.assertRaises(CommandError) as raised:
             self.new('--force')
         self.assertNotIn('resume', report(raised.exception))
@@ -523,8 +522,8 @@ class TestNewPerCommitReviewTool(PerCommitTestCase):
             'my-tool', command=[os.path.join(self.ws, 'no-such-program')])
         with self.assertRaises(CommandError) as raised:
             self.new()
-        self.assertRegex(report(
-            raised.exception), 'could not start .*no-such-program.*\n(.*\n)*.*resume with: ')
+        self.assertRegex(report(raised.exception),
+                         'could not start .*no-such-program.*\n.*resume with: ')
 
     def test_a_failure_in_a_later_step_resumes_at_that_commit(self):
         self.write_review_tool('my-tool', fail_at=2)
@@ -563,8 +562,7 @@ class TestNewPerCommitWithoutReview(PerCommitTestCase):
         self.sleep.assert_not_called()
 
     def test_failure_says_how_to_resume_without_shelving(self):
-        start_patch(self, 'git_p4son.cli.update_command',
-                    side_effect=CommandError('p4 said no'))
+        patch_steps(self, UpdateJob, fail_steps(CommandError('p4 said no')))
         self.new_fails(
             message=r'resume with: git p4son update my-feature --per-commit$')
 

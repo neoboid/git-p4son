@@ -47,9 +47,7 @@ class TestFailures(unittest.TestCase):
     def job_ends(self):
         titles = {event.job: event.data['title']
                   for event in self.events if event.kind == 'job_start'}
-        # An earlier test's legacy step left open at the top ends as this test's first job starts.
-        return {titles[event.job]: event.data for event in self.events
-                if event.kind == 'job_end' and event.job in titles}
+        return {titles[event.job]: event.data for event in self.events if event.kind == 'job_end'}
 
     def test_only_the_job_it_was_raised_in_reports_it(self):
         self.run_outer(lambda: middle(CommandError('p4 said no')))

@@ -117,15 +117,12 @@ these together, with a CHANGELOG note:
 - Docstrings are one line. Add a second short paragraph only for a contract the caller can't see from the signature,
   such as an exception raised or a special return value. No Args/Returns sections, no implementation walkthroughs.
 - Write a `#` comment only for what the code cannot show: a data format, a platform quirk, or a non-obvious reason.
-  Keep it to one line, two at most. Never restate the code or the `log.heading`/`log.error` next to it.
+  Keep it to one line, two at most. Never restate the code or the `log.error` next to it.
 - Design rationale, history and the reasoning behind a fix belong in the commit message, not in comments.
-- Every new step is a job (`jobs.py`): `@job('Title {arg}')` on a function, a `Job` class, often a dataclass of typed
+- Every step is a job (`jobs.py`): `@job('Title {arg}')` on a function, a `Job` class, often a dataclass of typed
   options with `from_args`, or `run_job(title, body)`. It returns `ok(message, value)` or `warn(...)`, whose message
   is its status line. A job either runs commands (a leaf) or starts jobs (a composite), never both: split a step that
   would. Jobs read the workspace from `workspace()`, not from `argparse`.
-- Code not yet written as jobs logs legacy steps: `log.heading` before a step's first command and `log.success` after
-  its last. A legacy step counts as a job its caller starts, so a job that runs commands can't call one: steps become
-  jobs bottom up.
 - What a step found, such as a file list, is a report item (`Fact`, `Items`, `Files`, `Table` in `report.py`), given
   in its result's `report`, which the run's report repeats, or shown while it runs with `show()`, or `report()` to
   repeat it too. Don't print it with `log.info`. Advice to act on is a `warn` result, or a note on the error.
@@ -134,8 +131,8 @@ these together, with a CHANGELOG note:
   `error.add_note(...)`, such as how to resume, and never raises a new error for it. So functions do not log an error
   and return `None`/`False`/`1` for their callers to pass on. `log.error` is only for failures the command reports and
   carries on past, such as a failing hook.
-- A new question is a `Question` (`questions.py`) with a key, asked with `ask()`, never with `input()`, so it can be
-  answered up front.
+- A question is a `Question` (`questions.py`) with a key, asked with `ask()`, never with `input()`, so it can be
+  answered up front, as `init --answer KEY=VALUE` does.
 - Only status lines follow a step's last command, and a command's result, such as `alias show`'s, is printed directly
   so `--porcelain` keeps it. The command test helpers fail on a line after a step's status (`stray_lines`).
 

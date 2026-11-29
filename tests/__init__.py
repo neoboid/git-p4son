@@ -28,5 +28,12 @@ def _leave_the_calling_repository() -> None:
         os.environ.pop(name, None)
 
 
+def _strict_jobs() -> None:
+    """Raise on a job that breaks a rule of the job tree, which a run only records."""
+    from git_p4son.log import log
+    log.tree.strict = True
+
+
 _leave_the_calling_repository()
 _isolate_global_git_config()
+_strict_jobs()

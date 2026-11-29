@@ -380,5 +380,6 @@ Run it with `--porcelain`, which prints `<action> <alias> <CL>` per alias (`kept
 - **In a jj workspace**, "The jj working copy is busy" means a jj command is running; try again once it finishes.
   "Run jj p4son from inside the workspace; -R is not supported" means `jj -R` named another workspace: `cd` into it
   instead. See "jj workspaces" for the rest.
-- **Something else fails.** `git p4son -v <command>` prints every git and p4 command it runs and their output, the
-  fastest way to see why.
+- **Something else fails.** The output shows every git and p4 command git-p4son runs, and a command that fails ends
+  the run with its error output and exit code: report those. `git p4son -v <command>` also shows the input it sends a
+  command, such as the file list it gives p4.

@@ -141,7 +141,7 @@ class TestCommandsTakeTheLock(GitRepoTestCase):
         with open_backend(self.ws, None), _as_another_process(), mock.patch('os.getcwd', return_value=self.ws), \
                 mock.patch('git_p4son.init._init_workspace') as init_workspace, \
                 self.assertRaisesRegex(CommandError, _BUSY):
-            init_command(mock.Mock())
+            init_command(mock.Mock(answer=None))
         init_workspace.assert_not_called()
 
     def test_init_takes_no_lock_before_the_workspace_is_set_up(self):

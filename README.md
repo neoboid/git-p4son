@@ -250,6 +250,16 @@ For [jj](#jujutsu-jj), `init` offers:
 
 Running `init` again asks neither once they are done.
 
+To answer a question up front, as a script or an agent does, pass `--answer KEY=VALUE`, once per question. The keys
+are `depot-root`, `writable-mode`, `split-self`, `claude-skill`, `jj-colocate`, `jj-alias` and `sync-branch`. A
+value is one of the options, its first letter, or its number for the sync branch; an empty value takes the default.
+`init` shows each given answer with `(given)`. Before it starts, it refuses a key it doesn't ask and a yes or no
+answer that is neither; a depot root or sync branch that isn't an option, it refuses at its question:
+
+```sh
+git p4son init --answer depot-root=e --answer writable-mode=y --answer split-self=n
+```
+
 ### Sync Command
 
 Sync the workspace from Perforce and commit what changed onto the sync branch, `main` by default:

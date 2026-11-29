@@ -22,6 +22,8 @@ from git_p4son.init import (
     _setup_gitignore,
 )
 from git_p4son.perforce import P4ClientSpec
+from git_p4son.jobs import given_answers
+from git_p4son.questions import yes_no
 from git_p4son.sync_split_users import get_split_users, set_split_users
 from git_p4son.writable import is_writable_mode, set_writable_mode
 from git_p4son.sync_branch import get_sync_branch_setting
@@ -85,6 +87,62 @@ class TestSelectDepotRoot(unittest.TestCase):
             '//my-ws/Engine/Source', '/ws/Engine/Source')
 
 
+class TestAnswersGiven(unittest.TestCase):
+    """init's questions answered up front, as --answer KEY=VALUE gives them, instead of at the prompt."""
+
+    @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
+    @mock.patch('builtins.input')
+    def test_a_depot_root_given_is_not_asked(self, mock_input, _exists):
+        from git_p4son.init import _select_depot_root
+        with given_answers({'depot-root': 'current directory'}), captured_output():
+            self.assertEqual(_select_depot_root(
+                'my-ws', '/ws/Engine', '/ws'), '//$(workspace)/Engine')
+        mock_input.assert_not_called()
+
+    @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=False)
+    @mock.patch('builtins.input')
+    def test_a_depot_root_given_that_p4_refuses_is_not_asked_again(self, mock_input, _exists):
+        from git_p4son.init import _select_depot_root
+        with given_answers({'depot-root': 'e'}), captured_output(), \
+                self.assertRaisesRegex(CommandError, 'The depot root given, entire workspace, is not valid'):
+            _select_depot_root('my-ws', '/ws', '/ws')
+        mock_input.assert_not_called()
+
+    @mock.patch('os.getcwd', return_value='/ws')
+    def test_an_answer_without_a_key_is_refused(self, _cwd):
+        args = mock.Mock(spec=['answer'], answer=['writable-mode=yes', 'yes'])
+        with self.assertRaisesRegex(CommandError, '--answer takes KEY=VALUE, not yes'):
+            init_command(args)
+
+    @mock.patch('git_p4son.init.InitJob')
+    @mock.patch('os.getcwd', return_value='/ws')
+    def test_a_key_init_does_not_ask_is_refused_before_it_starts(self, _cwd, mock_job):
+        args = mock.Mock(spec=['answer'], answer=['writeable-mode=yes'])
+        with self.assertRaisesRegex(CommandError, r'^--answer writeable-mode: init asks no such question\. Answer '
+                                    r'depot-root, writable-mode, split-self, claude-skill, jj-colocate, jj-alias '
+                                    r'or sync-branch\.$'):
+            init_command(args)
+        mock_job.assert_not_called()
+
+    @mock.patch('git_p4son.init.InitJob')
+    @mock.patch('os.getcwd', return_value='/ws')
+    def test_a_yes_or_no_answer_that_is_neither_is_refused_before_it_starts(self, _cwd, mock_job):
+        args = mock.Mock(spec=['answer'], answer=[
+                         'depot-root=e', 'split-self=maybe'])
+        with self.assertRaisesRegex(CommandError, r'^split-self=maybe is not an answer to a yes or no question\. '
+                                    r'Answer one of: yes, no$'):
+            init_command(args)
+        mock_job.assert_not_called()
+
+    @mock.patch('git_p4son.init.InitJob')
+    @mock.patch('os.getcwd', return_value='/ws')
+    def test_answers_go_to_the_job_by_key(self, _cwd, mock_job):
+        init_command(mock.Mock(spec=['answer'], answer=[
+                     'writable-mode=yes', 'depot-root=']))
+        mock_job.assert_called_once_with(
+            '/ws', {'writable-mode': 'yes', 'depot-root': ''})
+
+
 class TestConfigureDepotRoot(unittest.TestCase):
     @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
     @mock.patch('git_p4son.init.get_depot_root', return_value='//depot')
@@ -139,30 +197,30 @@ _MOCK_SPEC = P4ClientSpec(
 class TestAskYesNo(unittest.TestCase):
     @mock.patch('builtins.input', return_value='')
     def test_empty_answer_keeps_current_value(self, _input):
-        self.assertTrue(_ask_yes_no('Q?', True))
-        self.assertFalse(_ask_yes_no('Q?', False))
+        self.assertTrue(_ask_yes_no(yes_no('q', 'Q?', True)))
+        self.assertFalse(_ask_yes_no(yes_no('q', 'Q?', False)))
 
     @mock.patch('builtins.input', side_effect=['maybe', 'Y'])
     def test_reprompts_until_valid(self, mock_input):
-        self.assertTrue(_ask_yes_no('Q?', False))
+        self.assertTrue(_ask_yes_no(yes_no('q', 'Q?', False)))
         self.assertEqual(mock_input.call_count, 2)
 
     @mock.patch('builtins.input', return_value='no')
     def test_accepts_words(self, _input):
-        self.assertFalse(_ask_yes_no('Q?', True))
+        self.assertFalse(_ask_yes_no(yes_no('q', 'Q?', True)))
 
     @mock.patch('builtins.input', return_value='')
     def test_question_and_default_are_shown_in_the_prompt(self, mock_input):
-        _ask_yes_no('Keep it?', True)
+        _ask_yes_no(yes_no('q', 'Keep it?', True))
         self.assertEqual(mock_input.call_args.args[0],
                          'Keep it? [Y]es / [n]o: ')
-        _ask_yes_no('Keep it?', False)
+        _ask_yes_no(yes_no('q', 'Keep it?', False))
         self.assertEqual(mock_input.call_args.args[0],
                          'Keep it? [y]es / [N]o: ')
 
     @mock.patch('builtins.input', side_effect=EOFError)
     def test_eof_returns_none(self, _input):
-        self.assertIsNone(_ask_yes_no('Q?', False))
+        self.assertIsNone(_ask_yes_no(yes_no('q', 'Q?', False)))
 
 
 class TestConfigureWritableMode(unittest.TestCase):
@@ -196,24 +254,24 @@ class TestConfigureSplitUsers(WorkspaceTestCase):
         super().setUp()
         self.mock_user = start_patch(self, 'git_p4son.sync_split_users.get_p4_user',
                                      return_value='alice')
-        self.mock_log = start_patch(self, 'git_p4son.init.log')
 
     def _answer(self, answer):
         with mock.patch('git_p4son.init._ask_yes_no',
-                        return_value=answer) as mock_ask, \
-                mock.patch('builtins.print'):
+                        return_value=answer) as mock_ask, captured_output() as out:
             _configure_split_users(self.ws)
+        self.out = out.getvalue()
         return mock_ask
 
     def test_question_names_the_user_and_defaults_to_off(self):
         mock_ask = self._answer(None)
-        mock_ask.assert_called_once_with(
-            'Sync your own changelists (alice) individually?', False)
+        question = mock_ask.call_args.args[0]
+        self.assertEqual((question.key, question.text, question.default),
+                         ('split-self', 'Sync your own changelists (alice) individually?', 'no'))
 
     def test_default_is_on_when_already_configured(self):
         set_split_users(self.ws, ['$(user)'])
         mock_ask = self._answer(None)
-        self.assertTrue(mock_ask.call_args.args[1])
+        self.assertEqual(mock_ask.call_args.args[0].default, 'yes')
 
     def test_yes_adds_the_placeholder_after_other_users(self):
         set_split_users(self.ws, ['bob'])
@@ -228,7 +286,7 @@ class TestConfigureSplitUsers(WorkspaceTestCase):
     def test_unchanged_answer_writes_nothing(self):
         self._answer(False)
         self.assertEqual(load_config(self.ws), {})
-        self.mock_log.success.assert_called_once_with('off (unchanged)')
+        self.assertIn('[ok] off (unchanged)\n', self.out)
 
     def test_eof_writes_nothing(self):
         self._answer(None)
@@ -238,7 +296,8 @@ class TestConfigureSplitUsers(WorkspaceTestCase):
         self.mock_user.return_value = None
         mock_ask = self._answer(True)
         mock_ask.assert_not_called()
-        self.mock_log.warning.assert_called_once()
+        self.assertIn(
+            '[warn] Cannot determine the current Perforce user, skipping\n', self.out)
         self.assertEqual(load_config(self.ws), {})
 
 
@@ -534,7 +593,7 @@ class TestInitCommand(unittest.TestCase):
         start_patch(self, 'git_p4son.jj.is_workspace', return_value=False)
 
     def _make_args(self):
-        return mock.Mock(spec=['command', 'verbose'])
+        return mock.Mock(spec=['command', 'verbose', 'answer'], answer=None)
 
     def _next_steps(self, has_commits):
         with mock.patch('git_p4son.init._setup_gitignore',
@@ -551,7 +610,8 @@ class TestInitCommand(unittest.TestCase):
                 mock.patch('os.getcwd', return_value='/ws'), \
                 captured_output() as out:
             self.assertEqual(init_command(self._make_args()), 0)
-        return out.getvalue().partition('Next steps')[2].splitlines()
+        steps = out.getvalue().partition('Next steps:\n')[2].splitlines()
+        return [step.strip() for step in steps if step.startswith('  ')]
 
     def test_configures_split_users(self):
         self._next_steps(has_commits=False)
@@ -581,21 +641,21 @@ class TestInitCommand(unittest.TestCase):
         with mock.patch('git_p4son.init.jj.colocate_steps', return_value=['jj one', 'jj two']):
             steps = self._next_steps(has_commits=False)
         self.mock_colocate.assert_not_called()
-        commit = steps.index('* git commit -m "Initial commit"')
+        commit = steps.index('git commit -m "Initial commit"')
         self.assertEqual(steps[commit + 1:commit + 3],
-                         ['* jj one', '* jj two'])
+                         ['jj one', 'jj two'])
 
     def test_a_new_repo_that_colocates_names_jj_p4son_in_its_next_steps(self):
         self.mock_jj.return_value = True
         self.mock_writable.return_value = (True, True)
         with mock.patch('git_p4son.init.jj.colocate_steps', return_value=[]):
             steps = self._next_steps(has_commits=False)
-        self.assertEqual(steps[-2:], ['* jj p4son sync',
-                         '* jj p4son writable apply'])
+        self.assertEqual(steps[-2:], ['jj p4son sync',
+                         'jj p4son writable apply'])
 
     def test_fresh_repo_with_writable_mode_suggests_apply(self):
         self.mock_writable.return_value = (True, True)
-        self.assertIn('* git p4son writable apply',
+        self.assertIn('git p4son writable apply',
                       self._next_steps(has_commits=False))
 
     def test_fresh_repo_without_writable_mode_does_not(self):

@@ -38,8 +38,9 @@ Run commands from anywhere inside the workspace as `git p4son <command>`. Use `-
   prints what would happen without touching Perforce, git or jj. With jj, a dry run of `new`, `update`, `review`,
   `sync` or `cherry-pick` refuses files jj hasn't snapshotted yet, and git changes jj hasn't imported, such as after
   `git commit`: run `jj status` first, then track or ignore any file it leaves out.
-- **Avoid `init`.** It prompts for answers, and setup is the user's job. Never use `alias delete --all`, which
-  deletes every alias without asking, unless the user asks for it.
+- **Avoid `init`.** It prompts for answers, and setup is the user's job. When the user asks you to run it anyway, pass
+  their answers up front with `--answer KEY=VALUE` (the keys are in `git p4son init -h`). Never use
+  `alias delete --all`, which deletes every alias without asking, unless the user asks for it.
 
 ## jj workspaces
 

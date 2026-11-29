@@ -13,6 +13,7 @@ from .git_backend import GitBackend
 from .jj_backend import JjBackend
 from .lock import command_lock
 from .sync_progress import AboveCommit
+from .jobs import Result, ok, run_job
 from .log import log
 from .words import Words, naming
 
@@ -118,9 +119,9 @@ class Backend(Protocol):
     def abandon_sync(self) -> None:
         """Return to where start_sync started, when sync stops before syncing anything."""
 
-    def fail_sync(self, resumable: bool) -> None:
-        """Say where a sync that failed partway leaves the work tree: on the sync branch, as Perforce left it, and if
-        resumable, that git p4son sync finishes it."""
+    def fail_sync(self, resumable: bool) -> str | None:
+        """Where a sync that failed partway leaves the work tree, as advice for its report: on the sync branch, as
+        Perforce left it, and if resumable, that git p4son sync finishes it; None where there is nothing to say."""
 
     def finish_sync(self, state: str, rebase: bool) -> None:
         """Return to where start_sync started, the sync branch now at state, unless changes are left; rebase is jj's."""
@@ -197,10 +198,11 @@ def alias_for_branch_or_none(backend: Backend, workspace_dir: str, new_alias: bo
 def resolve_branch_keyword(backend: Backend, workspace_dir: str, new_alias: bool) -> str:
     """alias_for_branch under a heading of its own, which shows what the branch keyword resolved to."""
     words = backend.words
-    log.heading(f'Resolving alias from current {words.tool} {words.branch}')
-    resolved = alias_for_branch(backend, workspace_dir, new_alias)
-    log.success(f'branch -> {resolved}')
-    return resolved
+
+    def resolve() -> Result[str]:
+        resolved = alias_for_branch(backend, workspace_dir, new_alias)
+        return ok(f'branch -> {resolved}', resolved, alias=resolved)
+    return run_job(f'Resolving alias from current {words.tool} {words.branch}', resolve)
 
 
 def _own_lock(workspace_dir: str) -> ContextManager[None]:

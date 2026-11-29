@@ -379,8 +379,11 @@ def finish_on_branch(on: OnSyncBranch, depot_root: str, last_synced: int | None,
         state = run()
         exit_code = _run_post_sync_hooks(
             state.latest, last_synced, depot_root, on.workspace_dir, backend.words.tool)
-    except BaseException:
-        backend.fail_sync(os.path.exists(progress_path(on.workspace_dir)))
+    except BaseException as error:
+        advice = backend.fail_sync(
+            os.path.exists(progress_path(on.workspace_dir)))
+        if advice:
+            error.add_note(advice)
         raise
     backend.finish_sync(str(state), on.rebase)
     return exit_code

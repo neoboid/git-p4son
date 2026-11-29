@@ -17,6 +17,8 @@ from .git import (
 )
 from .jj_lock import working_copy_lock
 from .lock import LockBusy, locked_by_caller, marked_as_locked
+from .jobs import Result, attach, job, ok, run_job
+from .report import Files, Items
 from .log import log, plural
 from .sync_branch import sync_branch_name
 from .toml_writer import format_string
@@ -189,18 +191,16 @@ def colocate_steps(workspace_dir: str) -> list[str]:
     return [_command_line(['jj', *command]) for command in _colocate_commands(workspace_dir)]
 
 
-def leave_out_case_only_ignored(workspace_dir: str) -> None:
+@job("Leaving what git ignores only without case out of jj's snapshots")
+def leave_out_case_only_ignored(workspace_dir: str) -> Result[None]:
     """Leave the untracked paths git ignores only without case out of jj's snapshots, as jj would track them."""
-    log.heading(
-        "Leaving what git ignores only without case out of jj's snapshots")
     paths = case_only_ignored(workspace_dir)
     auto_track = _auto_track(workspace_dir, paths) if paths else None
     if auto_track is None:
-        log.success('Nothing to leave out')
-        return
+        return ok('Nothing to leave out')
     _run_live(workspace_dir, '--ignore-working-copy', 'config', 'set', '--repo', 'snapshot.auto-track',
               _config_value(auto_track))
-    log.success(f'snapshot.auto-track is now {auto_track}')
+    return ok(f'snapshot.auto-track is now {auto_track}')
 
 
 def _under(file: str, path: str) -> bool:
@@ -474,36 +474,35 @@ class Workspace:
     def check_clean(self) -> None:
         """Raise CommandError, after listing them, if jj left files git doesn't ignore out of its snapshot, or files
         changed since; without a snapshot, if any file on disk differs from the working change."""
-        log.heading('Checking jj workspace files')
+        run_job('Checking jj workspace files', self._check_clean)
+
+    def _check_clean(self) -> Result[None]:
         files = get_untracked_files(self.working.commit, self.directory)
         if not self.snapshotted:
-            self._check_snapshotted(files)
-            return
+            return self._check_snapshotted(files)
         if files:
-            for path in files:
-                log.file_change(path, 'untracked')
-            raise CommandError('jj did not snapshot the files above. '
-                               'Track or ignore them first.')
+            raise attach(CommandError('jj did not snapshot the files above. Track or ignore them first.'),
+                         Files('Not snapshotted', [(path, 'untracked') for path in files]))
         self.check_unchanged()
-        log.success('All files snapshotted, none changed since')
+        return ok('All files snapshotted, none changed since')
 
-    def _check_snapshotted(self, untracked: list[str]) -> None:
-        """Raise CommandError, after listing them, if files on disk differ from the working change, untracked ones
-        included, as only a snapshot would take them in."""
+    def _check_snapshotted(self, untracked: list[str]) -> Result[None]:
+        """Raise CommandError, with the files in its report, if files on disk differ from the working change,
+        untracked ones included, as only a snapshot would take them in."""
         changed = get_changed_files(
             self.working.commit, self.directory, self.eol_conversion)
-        for path in changed:
-            log.file_change(path, 'modify')
-        for path in untracked:
-            log.file_change(path, 'untracked')
-        if changed or untracked:
-            raise CommandError('jj has not snapshotted the files above, and a dry run does not. Run "jj status" to '
-                               'snapshot them, then track or ignore any it leaves out, or run without --dry-run.')
-        log.success('jj has snapshotted every file')
+        files = [(path, 'modify') for path in changed] + \
+            [(path, 'untracked') for path in untracked]
+        if files:
+            raise attach(CommandError('jj has not snapshotted the files above, and a dry run does not. Run "jj status" '
+                                      'to snapshot them, then track or ignore any it leaves out, or run without '
+                                      '--dry-run.'),
+                         Files('Not snapshotted', files))
+        return ok('jj has snapshotted every file')
 
     def check_git_imported(self) -> None:
-        """Raise CommandError, after listing them, if git's HEAD or local branches moved since jj last imported them, as
-        only a snapshot imports them."""
+        """Raise CommandError, with the names in its report, if git's HEAD or local branches moved since jj last
+        imported them, as only a snapshot imports them."""
         moved = []
         head = run(['git', 'rev-parse', '--verify', '--quiet', 'HEAD'], cwd=self.directory,
                    fail_on_returncode=False).stdout
@@ -521,22 +520,19 @@ class Workspace:
             if bookmark.get('remote') == 'git'}
         moved += sorted(name for name in {*branches, *imported}
                         if imported.get(name) != ([branches[name]] if name in branches else None))
-        if not moved:
-            return
-        for name in moved:
-            log.info(f'  {name}')
-        raise CommandError('jj has not imported the git changes above, and a dry run does not. Run "jj status" to '
-                           'import them, or run without --dry-run.')
+        if moved:
+            raise attach(CommandError('jj has not imported the git changes above, and a dry run does not. Run '
+                                      '"jj status" to import them, or run without --dry-run.'),
+                         Items('Not imported', moved))
 
     def check_unchanged(self) -> None:
-        """Raise CommandError, after listing them, if tracked files changed since jj's snapshot."""
+        """Raise CommandError, with the files in its report, if tracked files changed since jj's snapshot."""
         changed = get_changed_files(
             self.working.commit, self.directory, self.eol_conversion)
         if changed:
-            for path in changed:
-                log.file_change(path, 'modify')
-            raise CommandError(
-                'The files above changed after jj snapshotted the working copy. Run the command again.')
+            raise attach(CommandError('The files above changed after jj snapshotted the working copy. Run the '
+                                      'command again.'), Files('Changed since the snapshot',
+                                                               [(path, 'modify') for path in changed]))
 
     def checkout(self, commit: str) -> None:
         """Put commit's files on disk, as jj writes line endings; the working change keeps its content in jj."""
@@ -634,7 +630,17 @@ def operation(workspace_dir: str, *, lock_only: bool = False,
         with working_copy_lock(workspace_dir), marked_as_locked(workspace_dir):
             yield None
         return
-    log.heading('Opening jj workspace')
+    with contextlib.ExitStack() as lock:
+        workspace = _open(workspace_dir, snapshot, dry_run, lock)
+        with marked_as_locked(workspace_dir):
+            yield workspace
+    if snapshot:
+        _reconcile(workspace_dir)
+
+
+@job('Opening jj workspace')
+def _open(workspace_dir: str, snapshot: bool, dry_run: bool, lock: contextlib.ExitStack) -> Result[Workspace]:
+    """Load the workspace, snapshotted if snapshot, under jj's working-copy lock, which lock then holds."""
     _validate_version(workspace_dir)
     _validate_workspace(workspace_dir)
     # Check before snapshotting, so a busy workspace fails rather than waits.
@@ -643,22 +649,22 @@ def operation(workspace_dir: str, *, lock_only: bool = False,
     if snapshot:
         snapshot_commit = _run_live(
             workspace_dir, 'log', '-r', '@', '--no-graph', '-T', 'commit_id').stdout[0]
-    with working_copy_lock(workspace_dir):
-        workspace = Workspace.load(workspace_dir, '@')
-        workspace.snapshotted = snapshot
-        if dry_run:
-            workspace.check_git_imported()
-        workspace.check_line_endings()
-        if snapshot:
-            workspace.check_ignored()
-        if snapshot and workspace.working.commit != snapshot_commit:
-            raise CommandError(
-                'The jj working change changed while git-p4son took its lock. Run the command again.')
-        log.success(
-            f'Change {workspace.tip.change_id[:8]} at operation {workspace.operation[:12]}')
-        with marked_as_locked(workspace_dir):
-            yield workspace
+    lock.enter_context(working_copy_lock(workspace_dir))
+    workspace = Workspace.load(workspace_dir, '@')
+    workspace.snapshotted = snapshot
+    if dry_run:
+        workspace.check_git_imported()
+    workspace.check_line_endings()
     if snapshot:
-        log.heading('Reconciling jj workspace')
-        _run_live(workspace_dir, 'status')
-        log.success('jj snapshotted the working copy')
+        workspace.check_ignored()
+    if snapshot and workspace.working.commit != snapshot_commit:
+        raise CommandError(
+            'The jj working change changed while git-p4son took its lock. Run the command again.')
+    return ok(f'Change {workspace.tip.change_id[:8]} at operation {workspace.operation[:12]}', workspace,
+              change=workspace.tip.change_id, operation=workspace.operation)
+
+
+@job('Reconciling jj workspace')
+def _reconcile(workspace_dir: str) -> Result[None]:
+    _run_live(workspace_dir, 'status')
+    return ok('jj snapshotted the working copy')

@@ -18,7 +18,7 @@ class TestListChangesCommand(unittest.TestCase):
             self.assertEqual(list_changes_command(args), 0)
         mock_subjects.assert_called_once_with('main', '/ws', 'HEAD')
         self.assertEqual(out.getvalue().lstrip('\n'),
-                         '# Listing changes\n1. Add feature\n2. Fix bug\n3. Update docs\n')
+                         '# Listing changes\n1. Add feature\n2. Fix bug\n3. Update docs\n[ok] Found 3 changes\n')
 
     @mock.patch('git_p4son.list_changes.get_commit_subjects_since')
     def test_no_changes(self, mock_subjects):

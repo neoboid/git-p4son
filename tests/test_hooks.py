@@ -180,6 +180,17 @@ class TestCheckHooks(HooksTestCase):
             '[warn] Ignoring .git-p4son/hooks/pre-sync/.DS_Store, which never ran as a hook\n',
             self.checked_steps(out.getvalue()))
 
+    @mock.patch('git_p4son.hooks_migration._is_windows', return_value=True)
+    def test_files_that_never_ran_are_listed(self, _windows):
+        self.old_hook('pre-sync', 'notes.txt', executable=False)
+        self.old_hook('post-sync', 'readme.md', executable=False)
+        with captured_output() as out:
+            check_hooks(self.ws)
+        self.assertIn('Ignored, as they never ran as hooks:\n'
+                      '  .git-p4son/hooks/pre-sync/notes.txt\n'
+                      '  .git-p4son/hooks/post-sync/readme.md\n'
+                      '[warn] Ignoring 2 files, which never ran as hooks\n', self.checked_steps(out.getvalue()))
+
     @mock.patch('git_p4son.hooks_migration._is_windows', return_value=False)
     def test_the_lines_keep_the_commands_a_hooks_table_has(self, _windows):
         self.old_hook('pre-sync', 'b-check')
@@ -215,7 +226,7 @@ class TestCheckHooks(HooksTestCase):
         self.assertIn('  ["python.exe", ".git-p4son/hooks/pre-sync/check.py"],\n'
                       '  ["pwsh.exe", "-File", ".git-p4son/hooks/pre-sync/stop.ps1"],\n', out)
         self.assertIn(
-            '[warn] Ignoring .git-p4son/hooks/pre-sync/notes.txt, which never ran as a hook\n', out)
+            'Ignored, as they never ran as hooks:\n  .git-p4son/hooks/pre-sync/notes.txt\n', out)
 
     def test_the_script_runners_are_refused_once_the_files_are_named(self):
         for config, setting in (('[core.script-runners]\n".py" = "python.exe"\n', 'core.script-runners'),

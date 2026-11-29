@@ -6,7 +6,7 @@ from importlib.resources import files
 
 from . import CONFIG_DIR
 from .git import get_workspace_dir
-from .log import log
+from .jobs import Result, job, ok
 
 _SKILL_NAME = 'git-p4son'
 SKILL_OVERRIDE_FILE = 'skill-override.md'
@@ -47,10 +47,14 @@ def install_skill() -> str:
     return path
 
 
+@job('Installing Claude Code skill')
+def _install() -> Result[None]:
+    return ok(f'Installed to {install_skill()}')
+
+
 def skill_install_command(args: argparse.Namespace) -> int:
     """Execute the 'skill install' command."""
-    log.heading('Installing Claude Code skill')
-    log.success(install_skill())
+    _install()
     return 0
 
 

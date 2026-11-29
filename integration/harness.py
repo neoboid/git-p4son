@@ -521,4 +521,15 @@ def _read_tree(root: Path, skip: tuple[str, ...] = ()) -> dict[str, bytes]:
 
 def _next_steps(output: str) -> list[str]:
     """The lines init lists under Next steps."""
-    return [line[2:] for line in output.splitlines() if line.startswith('* ')]
+    # Its report's Items section: a "Next steps:" line, then each step indented below it.
+    lines = output.splitlines()
+    heading = next((i for i, line in enumerate(lines)
+                   if line.strip() == 'Next steps:'), None)
+    assert heading is not None, 'init listed no Next steps'
+    depth = len(lines[heading]) - len(lines[heading].lstrip())
+    steps = []
+    for line in lines[heading + 1:]:
+        if len(line) - len(line.lstrip()) <= depth:
+            break
+        steps.append(line.strip())
+    return steps

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `init --answer KEY=VALUE` answers its questions up front, for scripts and agents
 - A run ends with a report of its result and warnings, and a failure is reported once, with the step it stopped at
 
 ## 0.15.2

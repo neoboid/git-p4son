@@ -152,7 +152,7 @@ def test_a_folder_or_symlink_where_p4_adds_a_file_is_refused_by_name(
 
     assert refused.returncode != 0
     assert _REFUSALS[kind] in _output(refused)
-    assert 'src/e.c' in _output(refused).splitlines()
+    assert '  src/e.c' in _output(refused).splitlines()
     assert progress.exists()
     if kind == 'folder':
         assert (in_the_way / 'inside.txt').read_text(encoding='utf-8') == 'mine\n'

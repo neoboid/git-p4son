@@ -310,10 +310,10 @@ class SyncJob(Job[int]):
         if progress is None and self.abort:
             raise CommandError('There is no interrupted sync to abort.')
         if progress is not None:
-            code = resume_interrupted_sync(progress, self.plan_options(), abort=self.abort, dry_run=self.dry_run,
-                                           ignore_blocking_processes=self.ignore_blocking_processes,
-                                           rebase=self.rebase)
-            return sync_result(code, 'Finished the interrupted sync')
+            code, did = resume_interrupted_sync(progress, self.plan_options(), abort=self.abort, dry_run=self.dry_run,
+                                                ignore_blocking_processes=self.ignore_blocking_processes,
+                                                rebase=self.rebase)
+            return sync_result(code, did)
         options = self
         if self.force:
             log.warning('--force is deprecated, use --allow-backwards instead')

@@ -1,7 +1,7 @@
 # PowerShell completion for "jj p4son", the jj alias that runs git-p4son.
 #
-# Completes the words after "p4son" through "git-p4son complete", and hands every other jj completion to jj's own
-# completer, so load it after jj's completion setup.
+# Completes the words after "p4son", or any jj alias that runs git-p4son, through "git-p4son complete", and hands every
+# other jj completion to jj's own completer, so load it after jj's completion setup.
 #
 # Installation (pip install):
 #   Dot-source in your PowerShell profile ($PROFILE), after jj's completion:
@@ -12,6 +12,19 @@
 #     . /path/to/git-p4son/git_p4son/completions/git-p4son-jj.ps1
 
 . (Join-Path $PSScriptRoot 'git-p4son.ps1')
+
+# Whether Word is a jj alias that runs git-p4son, as init's p4son does; jj is asked about any other word once a session.
+function _GitP4sonIsJjAlias($Word) {
+    if ($Word -ceq 'p4son') { return $true }
+    # Keyed case-sensitively, as jj's alias names are.
+    if ($null -eq $global:_GitP4sonJjKnown) { $global:_GitP4sonJjKnown = [hashtable]::new() }
+    if (-not $global:_GitP4sonJjKnown.ContainsKey($Word)) {
+        $runs = '\["util","exec","--",("git","p4son"|"[^"]*git-p4son(\.exe)?")\]'
+        $definition = try { (& jj --ignore-working-copy config list "aliases.$Word" -T 'json(value)' 2>$null) -join '' } catch { '' }
+        $global:_GitP4sonJjKnown[$Word] = $definition -match $runs
+    }
+    return $global:_GitP4sonJjKnown[$Word]
+}
 
 function _GitP4sonNativeCompleters {
     # PowerShell has no public way to read a registered native completer back, so read its internal table.
@@ -47,7 +60,6 @@ if (-not $global:_GitP4sonJjCompleter) {
         $elements = @($commandAst.CommandElements | ForEach-Object { $_.ToString() })
         # Leave out the word under the cursor, as bash and zsh do: still being typed, the alias is jj's to complete.
         $count = if ($wordToComplete) { $elements.Count - 1 } else { $elements.Count }
-        $alias = if ($env:GIT_P4SON_JJ_ALIAS) { $env:GIT_P4SON_JJ_ALIAS } else { 'p4son' }
         # Skip jj's global options; "--config=x" is one element.
         $i = 1
         while ($i -lt $count) {
@@ -60,7 +72,7 @@ if (-not $global:_GitP4sonJjCompleter) {
                 break
             }
         }
-        if ($i -lt $count -and $elements[$i] -eq $alias) {
+        if ($i -lt $count -and (_GitP4sonIsJjAlias $elements[$i])) {
             $p4sonArgs = @($elements | Select-Object -Skip ($i + 1))
             return _GitP4sonCompleter $wordToComplete $commandAst $cursorPosition $p4sonArgs
         }

@@ -1597,8 +1597,9 @@ source $(git-p4son completion zsh --jj)         # ~/.zshrc, after compinit
 . $(git-p4son completion powershell --jj)       # $PROFILE
 ```
 
-Each loads the `git p4son` completion for its shell too. If you named the alias something other than `p4son`, set
-`GIT_P4SON_JJ_ALIAS` to its name.
+Each loads the `git p4son` completion for its shell too. They complete every jj alias that runs git-p4son, whatever
+you named it: `p4son` at once, and any other word after `jj` once jj's config says it is such an alias, asked once per
+word in a shell's session.
 
 ## Development
 

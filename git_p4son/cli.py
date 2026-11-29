@@ -180,14 +180,20 @@ Examples:
         metavar='COMMAND'
     )
 
-    subparsers.add_parser(
+    init_parser = subparsers.add_parser(
         'init',
         help='Initialize a git repository inside a Perforce workspace',
         description='Set up a new git repository inside a Perforce workspace. '
         'Checks that it runs in a Perforce workspace, asks for the depot root, '
         'writable mode, split users and the Claude Code skill, then sets up '
         '.gitignore, initializes git and creates a first commit.'
-    ).set_defaults(func=init_command, needs_workspace=False)
+    )
+    init_parser.add_argument(
+        '--answer', action='append', metavar='KEY=VALUE',
+        help='Answer a question up front, instead of at the prompt, by its key: depot-root, writable-mode, '
+        'split-self, claude-skill, jj-colocate, jj-alias or sync-branch. Repeat for each. A value is an option, '
+        'its first letter, or its number for a numbered choice; an empty value takes the default.')
+    init_parser.set_defaults(func=init_command, needs_workspace=False)
 
     sync_parser = subparsers.add_parser(
         'sync',

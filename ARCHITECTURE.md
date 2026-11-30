@@ -463,7 +463,7 @@ steps, `log.heading` and `log.success`, which the tree keeps as stand-ins for jo
 
 - **`events.py`** - The event stream. `Tree` keeps the tree of `Node`s, one per job, and sends each `Event` (its kind,
   job, parent, depth, time and data) to every sink in order: `job_start` and `job_end`, `command` and `command_end`,
-  `status`, `info`, `error`, `item`, `file`, `output`, `stdin`, `elapsed`, `question` and `answer`, and `workspace`. It
+  `status`, `info`, `error`, `item`, `output`, `stdin`, `elapsed`, `question` and `answer`, and `workspace`. It
   records each job's shape: a leaf runs commands, a composite starts jobs. A job that does both, or raises a new error
   for a failure a job it started reported, is a violation, an event the terminal leaves out, as a real run should not
   stop over the shape of its output. `log.heading` opens a legacy step, the stand-in for a job, which the next step

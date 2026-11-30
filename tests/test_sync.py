@@ -27,9 +27,10 @@ from git_p4son.sync_resume import _COMPARED_BYTES, _begins_depot_revision
 from git_p4son.sync_passes import (
     SyncPass, _make_synced_files_writable, _sync_changelist, check_p4_workspace_clean, sync_preflight,
 )
+from git_p4son.jobs import failure_report
 from tests.helpers import (
-    on_jj,
     report,
+    on_jj,
     captured_output,
     cli_args,
     make_run_result,
@@ -104,7 +105,7 @@ class TestSyncChangelist(unittest.TestCase):
                 self.assertRaises(CommandError) as ctx:
             _sync_changelist(SyncPass(12345, 'test'), '//myclient',
                              '/ws', expected_refusals=set())
-        self.assertIn('\nrename: failed to rename D:\\ws\\a.uasset\n',
+        self.assertIn('\np4 said:\n  rename: failed to rename D:\\ws\\a.uasset\n',
                       out.getvalue())
         self.assertIn('partially synced', str(ctx.exception))
 
@@ -114,7 +115,7 @@ class TestSyncChangelist(unittest.TestCase):
                 self.assertRaisesRegex(CommandError, 'unexpectedly refused'):
             _sync_changelist(SyncPass(12345, 'test'), '//myclient', 'C:\\ws',
                              expected_refusals=set())
-        self.assertIn('\nsub/a.txt\n', out.getvalue())
+        self.assertIn('\nRefused:\n  sub/a.txt\n', out.getvalue())
 
 
 class TestBuildSyncTargets(unittest.TestCase):
@@ -141,13 +142,11 @@ class TestBuildSyncTargets(unittest.TestCase):
 class TestCollectSplitUsers(unittest.TestCase):
     def _collect(self, configured, split_user=None, no_split=False,
                  known=None):
-        args = _sync_args(changelist=[], split_user=split_user,
-                          no_split=no_split)
         with mock.patch('git_p4son.sync.get_split_users',
                         return_value=configured), \
                 mock.patch('git_p4son.sync_split_users.get_existing_p4_users',
                            return_value=list((known or {}).values())):
-            return _collect_split_users(args, '/ws')
+            return _collect_split_users(split_user or [], no_split, '/ws')
 
     def test_configured_users(self):
         self.assertEqual(self._collect(['alice']), ['alice'])
@@ -415,10 +414,12 @@ class TestSyncLocalChanges(SyncTestCase):
 
     def test_last_synced_resyncs_without_committing(self):
         self.p4.have = 0
-        self.sync('last-synced')
+        out = self.sync('last-synced')
         self.assertEqual(self.p4.synced(), ['@100'])
         self.assertEqual(self.read('a.txt'), 'a1\n')
         self.assertEqual(self.synced_commits(), [])
+        self.assertRegex(
+            out, r'# Pass 1 of 1: last synced CL 100\n(.*\n)*\[ok\] \d+ files? synced\n')
 
     def test_last_synced_with_nothing_to_resync(self):
         self.sync('last-synced')
@@ -1087,7 +1088,7 @@ class TestSyncPutsRight(SyncTestCase):
     def assert_refused(self, progress, *argv, message):
         """sync with argv is refused, matching message, naming e.txt, and keeps the sync progress as it was."""
         out = self.sync_fails(*argv, message=message)
-        self.assertIn('e.txt', out.splitlines())
+        self.assertIn('e.txt', [line.strip() for line in out.splitlines()])
         self.assertEqual(self.sync_progress_file(), progress)
 
     def test_a_symlink_made_since_where_the_pass_adds_a_file_is_refused(self):
@@ -1259,7 +1260,7 @@ class TestSyncIntersync(SyncTestCase):
         self.make_symlink('missing.txt', 'link.txt')
         progress = self.sync_progress_file()
         out = self.sync_fails(message='symlinks')
-        self.assertIn('link.txt', out.splitlines())
+        self.assertIn('link.txt', [line.strip() for line in out.splitlines()])
         self.assertEqual(self.sync_progress_file(), progress)
 
     def test_a_git_repository_made_since_is_refused_by_name_with_nothing_changed(self):
@@ -1271,7 +1272,7 @@ class TestSyncIntersync(SyncTestCase):
         head = self.git('rev-parse', 'HEAD')
         out = self.sync_fails(message='made while the sync was interrupted where git-p4son can keep only files.*'
                               f'"{self.p4son_command} sync --abort"')
-        self.assertIn('tool/', out.splitlines())
+        self.assertIn('tool/', [line.strip() for line in out.splitlines()])
         self.assertEqual(self.sync_progress_file(), progress)
         self.assertEqual(self.git('rev-parse', 'HEAD'), head)
 
@@ -1281,7 +1282,8 @@ class TestSyncIntersync(SyncTestCase):
         self.write_file('b.txt/x.txt', 'x\n')
         progress = self.sync_progress_file()
         out = self.sync_fails(message='a folder in place of a file')
-        self.assertIn('b.txt', [line.rstrip('/') for line in out.splitlines()])
+        self.assertIn('b.txt', [line.strip().rstrip('/')
+                      for line in out.splitlines()])
         self.assertEqual(self.sync_progress_file(), progress)
 
     def test_a_dry_run_lists_the_changes_it_would_save_and_changes_nothing(self):
@@ -1936,15 +1938,21 @@ class TestSyncBranch(SyncTestCase):
             return real(command, *args, **kwargs)
         start_patch(self, 'git_p4son.perforce.run_with_stream_output',
                     side_effect=fail_second_sync)
-        resumable = 'Aborting sync.*then run "git p4son sync" to finish'
-        with captured_output(), self.assertRaisesRegex(CommandError, resumable) as raised, \
+        with captured_output(), self.assertRaisesRegex(CommandError, 'Aborting sync.*partially synced') as raised, \
                 self.command_args(['sync', '101', '102']) as args:
             sync_command(args)
         self.assertEqual(self.branch(), 'main')
         self.assertEqual(self.synced_commits(), [101])
-        self.assertIn('Staying on main, with the files as Perforce left them. Run "git p4son sync" to finish it, '
-                      'which returns to feature, or "git p4son sync --abort" to give up the interrupted sync.',
-                      report(raised.exception))
+        self.assertEqual(raised.exception.__notes__, [
+            'Close that process first.',
+            'Staying on main, with the files as Perforce left them. Run "git p4son sync" to finish it, which returns '
+            'to feature, or "git p4son sync --abort" to give up the interrupted sync.'])
+        stack = failure_report(raised.exception)['stack']
+        self.assertEqual([entry['title'] for entry in stack], [
+            'Sync to 101 102', 'Syncing 2 changelists', 'Pass 3 of 3: specified CL 102',
+            'Syncing to specified CL (102)'])
+        self.assertEqual([item['label'] for item in stack[1]['items']], [
+                         'Synced before it failed'])
 
 
 class TestSyncHooks(SyncTestCase):

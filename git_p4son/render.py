@@ -143,9 +143,6 @@ class TerminalRenderer:
                 sys.stdout.flush()
             print(pad + data['line'],
                   file=sys.stderr if data['stderr'] else sys.stdout)
-        elif event.kind == 'file':
-            symbol, color = _FILE_PREFIXES.get(data['change'], ('?', _RESET))
-            print(f'{pad}  {_color(symbol, color, sys.stdout)} {data["path"]}')
         elif event.kind == 'stdin':
             if self.verbose:
                 print(pad + 'stdin:')

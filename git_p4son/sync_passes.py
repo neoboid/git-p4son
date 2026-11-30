@@ -1,24 +1,25 @@
 """A sync's checks, passes and end on the sync branch, which sync, its resume and cherry-pick share."""
 
-import argparse
 import os
 import tempfile
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 
 from .backend import Backend
 from .common import CommandError, RunError, workspace_path
-from .words import command
 from .git import (
     SyncState, files_changed_outside_syncs, format_cherry_pick_subject, format_sync_subject, get_head_commit,
     get_tracked_files, sync_state,
 )
 from .hooks import run_hook
 from .depot import resolve_depot_root
+from .jobs import Result, attach, job, ok, report, run_job, show, warn, workspace
 from .log import log, plural
+from .report import Files, Items, Table
 from .processes import check_no_blocking_processes
 from .sync_progress import (
-    LocalChange, NoProgress, PassLists, ProgressPass, ProgressRecorder, SyncProgress, give_up, local_path, local_paths,
+    LocalChange, NoProgress, PassLists, ProgressPass, ProgressRecorder, SyncProgress, local_path, local_paths,
     progress_path,
 )
 from .sync_merge import (
@@ -28,6 +29,7 @@ from .sync_merge import (
 from .writable import check_not_allwrite, is_writable_mode, restore_writable
 from .perforce import (
     ClobberMode, p4_get_opened_files, p4_sync, p4_sync_preview, P4SyncAbortError, P4SyncClobberError,
+    P4SyncPreviewFile,
 )
 
 
@@ -58,23 +60,20 @@ def catch_up_passes(state: SyncState) -> list[SyncPass]:
             *(SyncPass(changelist, 'cherry-picked', exact=True) for changelist in state.cherry_picks)]
 
 
-def find_sync_state(workspace_dir: str, sync_revision: str) -> SyncState:
-    """Where the sync branch at sync_revision is synced to, under a heading."""
-    log.heading(f'Finding {LAST_SYNCED_LABEL} changelist')
+@job('Finding last synced changelist')
+def find_sync_state(workspace_dir: str, sync_revision: str) -> Result[SyncState]:
+    """Where the sync branch at sync_revision is synced to."""
     state = sync_state(workspace_dir, sync_revision)
     if state.last_synced:
-        log.success(str(state))
-    else:
-        log.warning('No previous sync found')
-    return state
+        return ok(str(state), state, last_synced=state.last_synced, cherry_picks=state.cherry_picks)
+    return warn('No previous sync found', state)
 
 
-def find_files_changed_outside_syncs(workspace_dir: str, revision: str) -> set[str]:
-    """The tracked files commits other than syncs and cherry-picks changed since the first sync, under a heading."""
-    log.heading('Finding files committed outside syncs')
+@job('Finding files committed outside syncs')
+def find_files_changed_outside_syncs(workspace_dir: str, revision: str) -> Result[set[str]]:
+    """The tracked files commits other than syncs and cherry-picks changed since the first sync."""
     changed = files_changed_outside_syncs(workspace_dir, revision)
-    log.success(plural(len(changed), 'file'))
-    return changed
+    return ok(plural(len(changed), 'file'), changed)
 
 
 @dataclass(frozen=True)
@@ -96,28 +95,22 @@ def sync_settings(workspace_dir: str) -> SyncSettings:
                         client_spec.clobber_mode if client_spec else ClobberMode.NOCLOBBER)
 
 
-def check_p4_workspace_clean(depot_root: str, workspace_dir: str, sync_revision: str) -> None:
-    """Raise CommandError, after listing them, if files the sync branch tracks are opened in Perforce."""
-    log.heading('Checking files opened in Perforce')
+@job('Checking files opened in Perforce')
+def check_p4_workspace_clean(depot_root: str, workspace_dir: str, sync_revision: str) -> Result[None]:
+    """Raise CommandError, with them in its report, if files the sync branch tracks are opened in Perforce."""
     opened_files = p4_get_opened_files(depot_root, workspace_dir)
     tracked = get_tracked_files(
         [f for f, _ in opened_files], workspace_dir, sync_revision)
     tracked_opened_files = [(f, change) for f, change in opened_files
                             if f in tracked]
     if tracked_opened_files:
-        for filename, change in tracked_opened_files:
-            log.file_change(filename, change)
-        raise CommandError(
-            'Workspace has p4-opened files tracked by git. Revert them first: '
-            '"p4 revert -a" reverts the unchanged ones and leaves edited ones opened.')
+        raise attach(CommandError('Workspace has p4-opened files tracked by git. Revert them first: '
+                                  '"p4 revert -a" reverts the unchanged ones and leaves edited ones opened.'),
+                     Files('Opened and tracked by git', tracked_opened_files))
     if opened_files:
-        for filename, change in opened_files:
-            log.file_change(filename, change)
-        log.warning(
-            f'Ignoring {plural(len(opened_files), "p4-opened file")} '
-            'not tracked by git')
-    else:
-        log.success('Clean')
+        report(Files('Opened, not tracked by git', opened_files))
+        return warn(f'Ignoring {plural(len(opened_files), "p4-opened file")} not tracked by git')
+    return ok('Clean')
 
 
 def run_pre_sync_hooks(last_synced: int | None, depot_root: str, workspace_dir: str, backend: str) -> None:
@@ -144,20 +137,18 @@ class SyncContext:
     # A committed local change can be read-only, as git p4son writable off leaves it.
     changed_locally: set[str]
     recorder: ProgressRecorder | NoProgress
+    # The commits the passes made, as rows of the run's report: changelist, label, files committed and commit.
+    synced: list[list[str]] = field(default_factory=list)
 
 
 def _check_refused(refused: list[str], expected: set[str], returncode: int, workspace_dir: str) -> None:
-    """Raise CommandError, after listing them, if p4 refused files not in expected."""
+    """Raise CommandError, with them in its report, if p4 refused files not in expected."""
     expected_paths = {workspace_path(f, workspace_dir) for f in expected}
     unexpected = [path for path in (workspace_path(f, workspace_dir) for f in refused)
                   if path not in expected_paths]
     if unexpected:
-        for path in unexpected:
-            log.info(path)
-        raise CommandError(
-            'p4 unexpectedly refused to replace the files above', returncode=returncode)
-    if refused:
-        log.warning(plural(len(refused), 'expected refusal'))
+        raise attach(CommandError('p4 unexpectedly refused to replace the files above', returncode=returncode),
+                     Items('Refused', unexpected))
 
 
 def _sync_changelist(sync_pass: SyncPass, depot_root: str, workspace_dir: str,
@@ -167,21 +158,26 @@ def _sync_changelist(sync_pass: SyncPass, depot_root: str, workspace_dir: str,
     Any other refused file raises.
     """
     changelist, label = sync_pass.changelist, sync_pass.label
-    log.heading(f'Syncing the files of {label} CL {changelist}' if sync_pass.exact
-                else f'Syncing to {label} CL ({changelist})')
+    run_job(f'Syncing the files of {label} CL {changelist}' if sync_pass.exact
+            else f'Syncing to {label} CL ({changelist})',
+            lambda: _p4_sync(sync_pass, depot_root, workspace_dir, expected_refusals))
+
+
+def _p4_sync(sync_pass: SyncPass, depot_root: str, workspace_dir: str, expected_refusals: set[str]) -> Result[None]:
     try:
-        p4_sync(sync_pass.revision, depot_root, workspace_dir)
+        return ok(p4_sync(sync_pass.revision, depot_root, workspace_dir))
     except P4SyncClobberError as e:
         _check_refused(e.refused, expected_refusals,
                        e.returncode, workspace_dir)
+        return ok(plural(len(e.refused), 'expected refusal'))
     except P4SyncAbortError as e:
-        log.info(str(e))
-        then = (f'run "{command()} sync" to finish, {give_up()}' if os.path.exists(progress_path(workspace_dir))
-                else 'commit or restore the synced files before syncing again')
-        raise CommandError(
-            'Aborting sync: p4 could not replace a file, most likely because '
-            'another process has it open. The workspace is left partially '
-            f'synced: close that process, then {then}.') from e
+        error = attach(CommandError('Aborting sync: p4 could not replace a file, most likely because another process '
+                                    'has it open, so the workspace is left partially synced.'),
+                       Items('p4 said', str(e).splitlines()))
+        # With sync progress, where the sync stays says how to finish it.
+        error.add_note('Close that process first.' if os.path.exists(progress_path(workspace_dir)) else
+                       'Close that process, then commit or restore the synced files before syncing again.')
+        raise error from e
 
 
 def _run_pass(sync_pass: SyncPass, prep: WritableSyncFileSet, files: list[str], ctx: SyncContext) -> None:
@@ -196,10 +192,13 @@ def _run_pass(sync_pass: SyncPass, prep: WritableSyncFileSet, files: list[str], 
 def _sync_pass(sync_pass: SyncPass, ctx: SyncContext) -> WritableSyncFileSet:
     """Run one sync pass: preview, prepare writable files, and p4 sync."""
     settings = ctx.settings
-    log.heading(f'Previewing sync of CL {sync_pass.changelist}\'s files' if sync_pass.exact
-                else f'Previewing sync to CL {sync_pass.changelist}')
-    preview = p4_sync_preview(
-        sync_pass.revision, settings.depot_root, ctx.workspace_dir)
+
+    def preview_files() -> Result[list[P4SyncPreviewFile]]:
+        files = p4_sync_preview(
+            sync_pass.revision, settings.depot_root, ctx.workspace_dir)
+        return ok(f'{plural(len(files), "file")} would be synced', files, files=len(files))
+    preview = run_job(f'Previewing sync of CL {sync_pass.changelist}\'s files' if sync_pass.exact
+                      else f'Previewing sync to CL {sync_pass.changelist}', preview_files)
     prep = prepare_writable_files(preview, ctx.workspace_dir,
                                   ctx.pre_sync_head_commit, ctx.temp_root,
                                   uses_crlf=settings.uses_crlf,
@@ -214,14 +213,17 @@ def stage_again(changes: list[LocalChange], ctx: SyncContext) -> list[ChangedFil
     """Stage again the local changes the sync progress keeps by reference."""
     if not changes:
         return []
-    log.heading('Staging again the local changes the interrupted sync kept')
+    return _stage_again(changes, ctx)
+
+
+@job('Staging again the local changes the interrupted sync kept')
+def _stage_again(changes: list[LocalChange], ctx: SyncContext) -> Result[list[ChangedFile]]:
     workspace_dir = ctx.workspace_dir
     staged = stage_changed_files(
         [ChangedFileRef(local_path(change.path, workspace_dir), change.base, change.binary, change.added_both)
          for change in changes],
         ctx.pre_sync_head_commit, workspace_dir, ctx.temp_root, ctx.settings.uses_crlf)
-    log.success(f'{plural(len(staged), "file")} staged')
-    return staged
+    return ok(f'{plural(len(staged), "file")} staged', staged)
 
 
 def _resume_pass(sync_pass: SyncPass, lists: PassLists, ctx: SyncContext) -> WritableSyncFileSet:
@@ -243,35 +245,56 @@ def run_passes(passes: list[tuple[SyncPass, str | None]], ctx: SyncContext, back
     With resumed, the first pass is the interrupted one, run with the lists it stored."""
     preps: list[WritableSyncFileSet] = []
     # Local changes are merged back once at the end, so each commit is pure Perforce state.
-    for sync_pass, subject in passes:
-        prep = (_resume_pass(sync_pass, resumed, ctx) if resumed is not None and not preps
-                else _sync_pass(sync_pass, ctx))
-        preps.append(prep)
-        if subject is None:
-            ctx.recorder.pass_made(prep)
-            continue
-        if sync_pass.exact and not prep.synced:
-            log.warning(
-                f'CL {sync_pass.changelist} changes no files in the workspace')
-
-        log.heading(f'Committing git changes for CL {sync_pass.changelist}')
-        staged = backend.commit_sync(subject)
-        tip = get_head_commit(ctx.workspace_dir)
-        log.success(f'Committed {plural(staged, "file")}')
-        ctx.recorder.pass_made(prep, tip)
+    for number, (sync_pass, subject) in enumerate(passes, 1):
+        lists = resumed if resumed is not None and not preps else None
+        of = f'the files of {sync_pass.label} CL' if sync_pass.exact else f'{sync_pass.label} CL'
+        committed_later = any(later is not None for _,
+                              later in passes[number:])
+        preps.append(run_job(f'Pass {number} of {len(passes)}: {of} {sync_pass.changelist}',
+                             partial(_run_one_pass, sync_pass, subject, committed_later, lists, ctx, backend)))
     return preps
+
+
+def _run_one_pass(sync_pass: SyncPass, subject: str | None, committed_later: bool, lists: PassLists | None,
+                  ctx: SyncContext, backend: Backend) -> Result[WritableSyncFileSet]:
+    """Run sync_pass, with the lists it stored if it is the interrupted one, then commit it if it has a subject."""
+    prep = _resume_pass(
+        sync_pass, lists, ctx) if lists is not None else _sync_pass(sync_pass, ctx)
+    synced = plural(len(prep.synced), 'file')
+    if subject is None:
+        ctx.recorder.pass_made(prep)
+        return ok(f'{synced} synced, committed with the next pass' if committed_later else f'{synced} synced', prep)
+    tip, staged = _commit(sync_pass, prep, subject, ctx.workspace_dir, backend)
+    ctx.synced.append([f'CL {sync_pass.changelist}',
+                      sync_pass.label, plural(staged, 'file'), tip[:7]])
+    ctx.recorder.pass_made(prep, tip)
+    return ok(f'{synced} synced, committed as {tip[:7]}', prep, commit=tip)
+
+
+@job('Committing git changes for CL {sync_pass.changelist}')
+def _commit(sync_pass: SyncPass, prep: WritableSyncFileSet, subject: str, workspace_dir: str,
+            backend: Backend) -> Result[tuple[str, int]]:
+    """Commit what the pass synced; returns the commit and how many files it staged."""
+    staged = backend.commit_sync(subject)
+    tip: str = get_head_commit(workspace_dir)
+    message = f'Committed {plural(staged, "file")}'
+    if sync_pass.exact and not prep.synced:
+        return warn(f'{message}: CL {sync_pass.changelist} changes no files in the workspace', (tip, staged),
+                    commit=tip)
+    return ok(message, (tip, staged), commit=tip, files=staged)
 
 
 def _make_synced_files_writable(synced: list[str], workspace_dir: str) -> None:
     """In writable mode, make the git-tracked files this sync wrote writable."""
-    if not synced or not is_writable_mode(workspace_dir):
-        return
-    log.heading('Making synced tracked files writable (writable mode)')
-    synced = sorted(set(synced))
+    if synced and is_writable_mode(workspace_dir):
+        _restore_writable(sorted(set(synced)), workspace_dir)
+
+
+@job('Making synced tracked files writable (writable mode)')
+def _restore_writable(synced: list[str], workspace_dir: str) -> Result[None]:
     tracked = get_tracked_files(synced, workspace_dir)
     changed = restore_writable(synced, tracked, workspace_dir)
-    log.success(
-        f'{changed} of {plural(len(tracked), "tracked file")} made writable')
+    return ok(f'{changed} of {plural(len(tracked), "tracked file")} made writable')
 
 
 def end_sync(preps: list[WritableSyncFileSet], ctx: SyncContext,
@@ -319,9 +342,14 @@ def run_sync_passes(catch_up: list[SyncPass], targets: list[SyncPass], settings:
     """Sync catch_up, folded into the first target's commit, then commit each target; merge local changes.
 
     With record_progress, the sync progress is kept from the first p4 sync until the end has run."""
-    log.heading('Finding HEAD commit')
-    pre_sync_head_commit = get_head_commit(workspace_dir)
-    log.success(f'{pre_sync_head_commit}')
+    run_job(f'Syncing {plural(len(targets), "changelist")}' if targets else f'Syncing {LAST_SYNCED_LABEL} again',
+            lambda: _run_sync_passes(catch_up, targets, settings, workspace_dir, backend, record_progress))
+
+
+def _run_sync_passes(catch_up: list[SyncPass], targets: list[SyncPass], settings: SyncSettings, workspace_dir: str,
+                     backend: Backend, record_progress: bool) -> Result[None]:
+    pre_sync_head_commit = run_job(
+        'Finding HEAD commit', lambda: _head(workspace_dir))
 
     recorder = (_progress_recorder(catch_up, targets, settings.depot_root, pre_sync_head_commit, workspace_dir,
                                    backend) if record_progress else NoProgress())
@@ -333,19 +361,33 @@ def run_sync_passes(catch_up: list[SyncPass], targets: list[SyncPass], settings:
             (sync_pass, None) for sync_pass in catch_up]
         passes += [(target, target.subject(settings.depot_root))
                    for target in targets]
-        end_sync(run_passes(passes, ctx, backend), ctx)
+        try:
+            end_sync(run_passes(passes, ctx, backend), ctx)
+        except BaseException as error:
+            if ctx.synced:
+                raise attach(error, Table(
+                    'Synced before it failed', ctx.synced))
+            raise
+    return ok(f'{plural(len(ctx.synced), "commit")} made', report=[Table('Synced', ctx.synced)] if ctx.synced else [])
+
+
+def _head(workspace_dir: str) -> Result[str]:
+    head: str = get_head_commit(workspace_dir)
+    return ok(head, head)
 
 
 @dataclass(frozen=True)
 class OnSyncBranch:
-    """Where and how sync and cherry-pick run on the sync branch."""
-    workspace_dir: str
-    backend: Backend
-    rebase: bool
+    """How sync, cherry-pick and a resume run on the sync branch, in the current workspace."""
+    rebase: bool = True
 
-    @classmethod
-    def from_args(cls, args: argparse.Namespace) -> 'OnSyncBranch':
-        return cls(args.workspace_dir, args.backend, not args.no_rebase)
+    @property
+    def workspace_dir(self) -> str:
+        return workspace().dir
+
+    @property
+    def backend(self) -> Backend:
+        return workspace().backend
 
 
 def _run_post_sync_hooks(synced: int | None, last_synced: int | None, depot_root: str, workspace_dir: str,
@@ -378,6 +420,13 @@ def finish_on_branch(on: OnSyncBranch, depot_root: str, last_synced: int | None,
         raise
     backend.finish_sync(str(state), on.rebase)
     return exit_code
+
+
+def sync_result(code: int, message: str) -> Result[int]:
+    """The result of a sync that ended with exit code code, as the post-sync hooks failing gives 1."""
+    if code:
+        return warn(f'{message}, but the post-sync hooks failed', code, exit_code=code)
+    return ok(message, code)
 
 
 def sync_on_branch(on: OnSyncBranch, depot_root: str, last_synced: int | None, run: Callable[[], SyncState],

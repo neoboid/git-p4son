@@ -127,9 +127,5 @@ class Log:
         """Log elapsed time."""
         self.tree.emit('elapsed', self.quiet_mode, duration=str(duration))
 
-    def file_change(self, filename: str, change: str) -> None:
-        """Log a file change ('add', 'delete', 'modify', 'move', 'untracked')."""
-        self.tree.emit('file', self.quiet_mode, path=filename, change=change)
-
 
 log = Log()

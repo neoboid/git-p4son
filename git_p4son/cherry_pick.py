@@ -102,5 +102,5 @@ def cherry_pick_command(args: argparse.Namespace) -> int:
                         plan.settings, args.workspace_dir, backend)
         return plan.after
 
-    return sync_on_branch(OnSyncBranch.from_args(args),
+    return sync_on_branch(OnSyncBranch(not args.no_rebase),
                           plan.settings.depot_root, plan.after.last_synced, run)

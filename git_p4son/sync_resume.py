@@ -1,10 +1,10 @@
 """Resuming an interrupted sync from its sync progress, or giving it up."""
 
-import argparse
 import contextlib
 import dataclasses
 import os
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from .backend import Backend
@@ -14,6 +14,7 @@ from .git import (
     SyncState, commit_files, delete_ref, is_sync_subject, get_files_at_commits,
     get_blob_oids, join_commits, resolve_commit, restore_files, set_ref,
 )
+from .jobs import workspace
 from .log import log, plural
 from .processes import check_no_blocking_processes
 from .sync_progress import (
@@ -477,15 +478,9 @@ def _resume_sync_passes(progress: SyncProgress, settings: SyncSettings, workspac
     log.success(INTERSYNC_REF)
 
 
-def _check_no_plan_options(args: argparse.Namespace) -> None:
-    """Raise CommandError for the options that make a sync's plan, which a resume runs as the interrupted sync made it,
-    even ones that repeat it."""
-    given = [option for option, value in (
-        (' '.join(args.changelist),
-         args.changelist), ('--branch', args.branch is not None),
-        ('-u', args.split_user), ('--no-split',
-                                  args.no_split), ('--allow-backwards', args.allow_backwards),
-        ('--force', args.force)) if value]
+def _check_no_plan_options(given: Sequence[str]) -> None:
+    """Raise CommandError for the options given that make a sync's plan, which a resume runs as the interrupted sync
+    made it, even ones that repeat it."""
     if given:
         them = 'it' if len(given) == 1 else 'them'
         raise CommandError(f'{", ".join(given)} would change the plan of the interrupted sync, which a resume runs as '
@@ -512,12 +507,14 @@ def _drop_stale_progress(progress: SyncProgress, workspace_dir: str, dry_run: bo
     return 0
 
 
-def resume_interrupted_sync(args: argparse.Namespace, progress: SyncProgress) -> int:
-    """Finish the sync progress holds, or with --abort give it up: refuse the options that make a plan, check where it
-    left the sync branch and its files, run the pre-sync hooks, then the passes left and the end."""
-    _check_no_plan_options(args)
-    workspace_dir = args.workspace_dir
-    backend = args.backend
+def resume_interrupted_sync(progress: SyncProgress, plan_options: Sequence[str] = (), *, abort: bool = False,
+                            dry_run: bool = False, ignore_blocking_processes: bool = False, rebase: bool = True) -> int:
+    """Finish the sync progress holds, or with abort give it up: refuse plan_options, the options given that make a
+    plan, check where it left the sync branch and its files, run the pre-sync hooks, then the passes left and the
+    end."""
+    _check_no_plan_options(plan_options)
+    workspace_dir = workspace().dir
+    backend = workspace().backend
     # [start] and the sync branch's shape are the backend's, as much a part of the plan as its passes.
     recorded = progress.start['backend']
     if recorded != backend.words.tool:
@@ -530,13 +527,13 @@ def resume_interrupted_sync(args: argparse.Namespace, progress: SyncProgress) ->
             progress.sync_branch, progress.tip, progress.start, subject)
         crash, unwind = _sort_commits(progress, subject, backend)
     except StaleSyncProgress:
-        if not args.abort:
+        if not abort:
             raise
-        return _drop_stale_progress(progress, workspace_dir, args.dry_run)
+        return _drop_stale_progress(progress, workspace_dir, dry_run)
     passes = progress.passes
     # The crash window's commit counts as made, so an abort goes back to it.
     abort_to = find_sync_state(
-        workspace_dir, crash or progress.tip) if args.abort and passes else None
+        workspace_dir, crash or progress.tip) if abort and passes else None
     if abort_to is not None:
         if abort_to.last_synced is None:
             raise CommandError('The interrupted sync is the workspace\'s first, so there is no synced changelist to '
@@ -553,7 +550,7 @@ def resume_interrupted_sync(args: argparse.Namespace, progress: SyncProgress) ->
         f'Started {progress.started:%Y-%m-%d %H:%M} UTC by git-p4son {progress.written_by}')
 
     depot_root = progress.depot_root
-    check_no_blocking_processes(workspace_dir, args.ignore_blocking_processes)
+    check_no_blocking_processes(workspace_dir, ignore_blocking_processes)
     check_p4_workspace_clean(depot_root, workspace_dir, sync_revision)
     # The client spec's line endings and clobber option, with the depot root as the interrupted sync planned it.
     settings = dataclasses.replace(sync_settings(
@@ -561,7 +558,7 @@ def resume_interrupted_sync(args: argparse.Namespace, progress: SyncProgress) ->
     # A crash window's abort goes back over no pass's files, as the pass counts as made.
     put = _sort_files(progress, backend, settings.clobber_mode, workspace_dir, crashed=crash is not None,
                       aborting=(abort_to is not None or progress.aborting) and crash is None)
-    if args.dry_run:
+    if dry_run:
         _put_right(put, progress.tip, workspace_dir, dry_run=True)
         log.heading('Where sync returns to')
         log.success(backend.returns_to() or f'Stays on {progress.sync_branch}')
@@ -597,4 +594,4 @@ def resume_interrupted_sync(args: argparse.Namespace, progress: SyncProgress) ->
             _log_unwound(progress.unwound)
         return find_sync_state(workspace_dir, 'HEAD')
 
-    return finish_on_branch(OnSyncBranch.from_args(args), depot_root, last_synced, run)
+    return finish_on_branch(OnSyncBranch(rebase), depot_root, last_synced, run)

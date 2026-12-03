@@ -29,10 +29,10 @@ USER = 'dev'
 INIT_QUESTIONS = ('depot_root', 'writable',
                   'split_users', 'colocate', 'jj_alias')
 _SYNC_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@(\d+)$')
-# A p4 that runs the real one, except that the first plain p4 sync stops after AFTER files and fails silently, as a
-# p4 killed partway would. Its marker file makes it pass everything through from then on.
+# A p4 that runs the real one, except that the first plain p4 sync stops after AFTER files and fails, as a killed p4
+# would, or with KILL kills git-p4son, its parent; its marker file makes it pass everything through from then on.
 _INTERRUPTING_P4 = '''#!{python}
-import os, subprocess, sys
+import os, signal, subprocess, sys
 args = sys.argv[1:]
 at = args.index('sync') if 'sync' in args else -1
 plain = at >= 0 and '-x' not in args and not any(arg.startswith('-') for arg in args[at + 1:])
@@ -40,6 +40,8 @@ if not plain or os.path.exists({marker!r}):
     os.execv({real!r}, [{real!r}, *args])
 open({marker!r}, 'w').close()
 subprocess.run([{real!r}, *args[:at + 1], '-m', '{after}', *args[at + 1:]])
+if {kill}:
+    os.kill(os.getppid(), signal.SIGKILL)
 sys.exit(1)
 '''
 
@@ -261,14 +263,15 @@ class Workspace:
     def jj(self, *args: str) -> Run:
         return self.run('jj', *args)
 
-    def interrupt_next_p4_sync(self, after: int) -> None:
-        """Make the next plain p4 sync, not a preview or a file list, sync only after files and then fail."""
+    def interrupt_next_p4_sync(self, after: int, kill: bool = False) -> None:
+        """Make the next plain p4 sync, not a preview or a file list, sync only after files and then fail, or with
+        kill, kill git-p4son, as a crash would."""
         shim_dir = self.scratch / 'interrupting-p4'
         shim_dir.mkdir()
         real = shutil.which('p4', path=self.env['PATH'])
         assert real, 'p4 is not on PATH'
         shim = shim_dir / 'p4'
-        shim.write_text(_INTERRUPTING_P4.format(python=sys.executable, real=real, after=after,
+        shim.write_text(_INTERRUPTING_P4.format(python=sys.executable, real=real, after=after, kill=kill,
                                                 marker=str(shim_dir / 'interrupted')), encoding='utf-8')
         shim.chmod(0o755)
         self.env['PATH'] = os.pathsep.join([str(shim_dir), self.env['PATH']])

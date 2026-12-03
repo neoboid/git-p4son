@@ -97,3 +97,73 @@ def test_sync_interrupted_partway_keeps_the_local_edits_made_before_the_resume(w
     assert workspace.sync_commits() == [
         workspace.changes['deletes'], workspace.changes['initial']]
     assert workspace.changed() == ['readme.txt', 'src/main.c']
+
+
+def test_sync_interrupted_in_the_content_finishes_on_a_plain_sync(workspace: Workspace) -> None:
+    workspace.start_at(workspace.changes['deletes'])
+    before, latest = (workspace.depot_files(workspace.changes[name])
+                      for name in ('deletes', 'content_and_source'))
+    workspace.interrupt_next_p4_sync(after=3)
+
+    interrupted = workspace.p4son('sync', str(
+        workspace.changes['content_and_source']), check=False)
+
+    assert interrupted.returncode != 0
+    partly = workspace.files()
+    synced = {path for path in before.keys() | partly.keys()
+              if before.get(path) != partly.get(path)}
+    assert any(path.startswith('Content/') for path in synced)
+    assert synced < {path for path in before.keys() | latest.keys()
+                     if before.get(path) != latest.get(path)}
+
+    workspace.p4son('sync')
+
+    assert workspace.files() == latest
+    assert workspace.sync_commits(
+    )[0] == workspace.changes['content_and_source']
+    workspace.assert_clean()
+
+
+def test_sync_interrupted_in_the_content_is_given_up_with_abort(workspace: Workspace) -> None:
+    workspace.start_at(workspace.changes['deletes'])
+    before = workspace.depot_files(workspace.changes['deletes'])
+    have = workspace.have()
+    workspace.interrupt_next_p4_sync(after=3)
+    workspace.p4son('sync', str(
+        workspace.changes['content_and_source']), check=False)
+    assert workspace.files() != before
+
+    workspace.p4son('sync', '--abort')
+
+    assert workspace.files() == before
+    assert workspace.have() == have
+    assert workspace.sync_commits()[0] == workspace.changes['deletes']
+    workspace.assert_clean()
+
+
+def test_sync_killed_partway_finishes_on_a_plain_sync(workspace: Workspace) -> None:
+    workspace.start_at(workspace.changes['deletes'])
+    before, latest = (workspace.depot_files(workspace.changes[name])
+                      for name in ('deletes', 'content_and_source'))
+    progress = workspace.dir / '.git-p4son' / 'sync-progress.toml'
+    workspace.interrupt_next_p4_sync(after=3, kill=True)
+
+    killed = workspace.p4son('sync', str(
+        workspace.changes['content_and_source']), check=False)
+
+    assert killed.returncode != 0
+    reported = killed.stdout + killed.stderr
+    assert 'signal' in killed.stderr, 'git or jj reports git-p4son killed by a signal'
+    assert 'git p4son sync --abort' not in reported, 'git-p4son got to report the failure'
+    assert progress.exists()
+    assert workspace.files() not in (
+        before, latest), 'the kill came partway through the sync'
+
+    resumed = workspace.p4son('sync')
+
+    assert 'Resuming the interrupted sync' in resumed.stdout
+    assert workspace.files() == latest
+    assert workspace.sync_commits(
+    )[0] == workspace.changes['content_and_source']
+    assert not progress.exists()
+    workspace.assert_clean()

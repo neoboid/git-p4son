@@ -83,6 +83,7 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   folder adds a `!` line for it there, or asserts on `tracked()` when being ignored is the point.
 - `interrupt_next_p4_sync(after=N)` puts a stand-in `p4` ahead of the real one: the next plain `p4 sync` syncs only
   N files and fails, as a sync killed partway would, and every other command, and every later sync, goes through.
+  With `kill=True` it kills git-p4son instead of failing, so git-p4son's own failure handling never runs.
   It is a Python script, so it works on macOS and Linux only for now.
 
 A failing scenario's report gives its directory, which pytest keeps for the last three runs, and every command it

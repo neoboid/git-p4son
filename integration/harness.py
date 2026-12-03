@@ -18,6 +18,10 @@ _NO_P4CONFIG = '.p4config-git-p4son-integration-none'
 # What a scenario keeps of the developer's environment: finding programs, the temp dir, the locale, Windows itself.
 _KEPT_ENV = ('PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL',
              'LC_CTYPE')
+# How every p4d on a server root runs: its log in the root, and no journal.
+_P4D_FLAGS = ('-L', 'log', '-J', 'off')
+CLIENT_OPTIONS = 'noallwrite noclobber nocompress unlocked nomodtime normdir'
+CLIENT_LINE_END = 'local'
 SEED_USER = 'seeder'
 UPSTREAM_USER = 'upstream'
 USER = 'dev'
@@ -109,7 +113,7 @@ class Server:
 
     @property
     def port(self) -> str:
-        return f'rsh:p4d -r "{self.root}" -L log -J off -i'
+        return f'rsh:p4d -r "{self.root}" {" ".join(_P4D_FLAGS)} -i'
 
     def check(self, env: dict[str, str], cwd: Path) -> None:
         """Fail unless p4, run with env in cwd, talks to this server: before anything writes to it."""
@@ -133,7 +137,7 @@ class Server:
         env = {**base, 'P4PORT': self.port, 'P4USER': user, 'P4CLIENT': client}
         self.check(env, ws)
         spec = (f'Client:\t{client}\nOwner:\t{user}\nRoot:\t{ws}\n'
-                'Options:\tnoallwrite noclobber nocompress unlocked nomodtime normdir\nLineEnd:\tlocal\n'
+                f'Options:\t{CLIENT_OPTIONS}\nLineEnd:\t{CLIENT_LINE_END}\n'
                 f'View:\n\t{view} //{client}/...\n')
         run(['p4', 'client', '-i'], ws, env, input=spec)
         return env

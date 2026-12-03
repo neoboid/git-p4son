@@ -1,6 +1,11 @@
 """The seed every scenario starts from: one depot, its history in named changelists, grown as scenarios need."""
 
-from integration.harness import DepotBuilder
+from pathlib import Path
+
+from integration.harness import SEED_USER, DepotBuilder, Seed, Server, base_env
+
+# The depot path a scenario's workspace maps.
+PROJECT = '//depot/proj/...'
 
 
 def build(depot: DepotBuilder) -> None:
@@ -18,3 +23,13 @@ def build(depot: DepotBuilder) -> None:
     depot.submit('deletes', 'Delete util and edit the guide', write={
         'proj/docs/guide.txt': 'Read me first, then the source\n',
     }, delete=['proj/src/util.c'])
+
+
+def build_into(folder: Path) -> Seed:
+    """Build the seed's server root in folder/root, submitting through the seeder's workspace and home beside it."""
+    server = Server(folder / 'root')
+    server.root.mkdir()
+    depot = DepotBuilder(server, folder / 'ws',
+                         base_env(folder / 'home', []), SEED_USER)
+    build(depot)
+    return Seed(server, depot.changes)

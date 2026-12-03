@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from integration import seed as seed_history
-from integration.harness import SEED_USER, USER, WINDOWS, DepotBuilder, Seed, Server, Workspace, base_env
+from integration.harness import USER, WINDOWS, Seed, Workspace, base_env
 
 REPO = Path(__file__).resolve().parent.parent
 BACKENDS = ('git', 'jj')
@@ -67,13 +67,7 @@ def bin_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope='session')
 def seed(tmp_path_factory: pytest.TempPathFactory) -> Seed:
     """The seed server, built once per run."""
-    work = tmp_path_factory.mktemp('seed')
-    server = Server(work / 'root')
-    server.root.mkdir()
-    depot = DepotBuilder(server, work / 'ws',
-                         base_env(work / 'home', []), SEED_USER)
-    seed_history.build(depot)
-    return Seed(server, depot.changes)
+    return seed_history.build_into(tmp_path_factory.mktemp('seed'))
 
 
 @pytest.fixture(params=BACKENDS)
@@ -82,7 +76,7 @@ def workspace(request: pytest.FixtureRequest, tmp_path: Path, seed: Seed, bin_di
     server = seed.server.copy(tmp_path / 'root')
     ws = tmp_path / 'ws'
     env = server.open_client(ws, base_env(
-        tmp_path / 'home', [bin_dir]), USER, 'ws', '//depot/proj/...')
+        tmp_path / 'home', [bin_dir]), USER, 'ws', seed_history.PROJECT)
     return Workspace(ws, env, request.param, server, dict(seed.changes), tmp_path)
 
 

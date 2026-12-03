@@ -77,7 +77,7 @@ def workspace(request: pytest.FixtureRequest, tmp_path: Path, seed: Seed, bin_di
     ws = tmp_path / 'ws'
     env = server.open_client(ws, base_env(
         tmp_path / 'home', [bin_dir]), USER, 'ws', seed_history.PROJECT)
-    return Workspace(ws, env, request.param, server, dict(seed.changes), tmp_path)
+    return Workspace(ws, env, request.param, server, seed_history.PROJECT, dict(seed.changes), tmp_path)
 
 
 @pytest.hookimpl(wrapper=True)

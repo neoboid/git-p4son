@@ -1,7 +1,5 @@
 """Run git-p4son from the outside: a seed p4d built once, a server of its own per scenario, and workspaces in it."""
 
-import io
-import marshal
 import os
 import re
 import shlex
@@ -207,11 +205,13 @@ class Seed:
 class Workspace:
     """A Perforce workspace of its own on a scenario server, driven through git-p4son with one backend.
 
-    changes starts as the seed's changelists and gains the ones upstream submits; scratch holds upstream's files."""
+    changes starts as the seed's changelists and gains the ones upstream submits; view is the depot path its client
+    maps; scratch holds upstream's files and the expected ones."""
     dir: Path
     env: dict[str, str]
     backend: str
     server: Server
+    view: str
     changes: dict[str, int]
     scratch: Path
     runs: list[Run] = field(default_factory=list)
@@ -272,51 +272,20 @@ class Workspace:
         """The depot files the workspace has, each with its revision."""
         return {record['depotFile']: int(record['haveRev']) for record in ztag(self.p4('-ztag', 'have').stdout)}
 
-    def files(self) -> dict[str, str]:
+    def files(self) -> dict[str, bytes]:
         """The files on disk outside .git, .jj and .git-p4son, by path relative to the workspace, with content."""
-        found = {}
-        for file in self.dir.rglob('*'):
-            relative = file.relative_to(self.dir)
-            if file.is_file() and relative.parts[0] not in ('.git', '.jj', '.git-p4son'):
-                found[relative.as_posix()] = file.read_text(encoding='utf-8')
-        return found
+        return _read_tree(self.dir, skip=('.git', '.jj', '.git-p4son'))
 
-    def depot_files(self, change: int) -> dict[str, str]:
-        """The files the workspace's view holds at change, by path relative to the workspace, with content."""
-        view = f'//{self.env["P4CLIENT"]}/...@{change}'
-        fstat = self.p4('-ztag', 'fstat', '-T',
-                        'depotFile,clientFile,headAction', view).stdout
-        paths = {record['depotFile']: Path(record['clientFile']).relative_to(self.dir).as_posix()
-                 for record in ztag(fstat) if 'delete' not in record['headAction']}
-        contents: dict[str, bytes] = {}
-        depot = ''
-        # p4 -G print: a stat record for each file, then the chunks of its content.
-        for record in self._p4_records('print', view):
-            if record['code'] == b'stat':
-                depot = record['depotFile'].decode()
-                contents[depot] = b''
-            elif record['code'] in (b'text', b'binary'):
-                contents[depot] += record['data']
-        return {paths[depot]: contents[depot].decode('utf-8') for depot in paths}
-
-    def _p4_records(self, *args: str) -> list[dict[str, bytes]]:
-        """p4 -G's records for args, as Python marshal dicts; raises CommandFailed if p4 reports an error."""
-        result = subprocess.run(['p4', '-G', *args], cwd=self.dir, env={**self.env, 'PWD': str(self.dir)},
-                                capture_output=True)
-        stream = io.BytesIO(result.stdout)
-        records = []
-        while stream.tell() < len(result.stdout):
-            records.append({key.decode(): value for key,
-                           value in marshal.load(stream).items()})
-        # p4 -G exits 0 on an error, which it reports as a record of its own.
-        errors = ''.join(record['data'].decode(errors='replace')
-                         for record in records if record['code'] == b'error')
-        done = Run(['p4', '-G', *args], result.returncode, f'({len(records)} records)\n',
-                   errors + result.stderr.decode(errors='replace'))
-        self.runs.append(done)
-        if done.returncode != 0 or errors:
-            raise CommandFailed(str(done))
-        return records
+    def depot_files(self, change: int) -> dict[str, bytes]:
+        """The files a plain p4 sync of the workspace's view writes at change, by path relative to its root."""
+        client = f'expected-{change}'
+        root = self.scratch / client
+        if not root.exists():
+            env = self.server.open_client(root, base_env(
+                self.scratch / 'expected-home', []), USER, client, self.view)
+            self.runs.append(
+                run(['p4', 'sync', '-q', f'//{client}/...@{change}'], root, env))
+        return _read_tree(root)
 
     def sync_commits(self) -> list[int]:
         """The changelists of the sync commits on the sync branch, newest first."""
@@ -346,6 +315,12 @@ class Workspace:
         if self.backend == 'jj':
             assert self.jj(
                 'diff', '--summary').stdout == '', "jj's working change has changes"
+
+
+def _read_tree(root: Path, skip: tuple[str, ...] = ()) -> dict[str, bytes]:
+    """The files under root, outside its top-level folders named in skip, by relative path, with content."""
+    return {file.relative_to(root).as_posix(): file.read_bytes() for file in root.rglob('*')
+            if file.is_file() and file.relative_to(root).parts[0] not in skip}
 
 
 def _next_steps(output: str) -> list[str]:

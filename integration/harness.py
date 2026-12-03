@@ -18,8 +18,9 @@ _KEPT_ENV = ('PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP'
              'LC_CTYPE')
 # How every p4d on a server root runs: its log in the root, and no journal.
 _P4D_FLAGS = ('-L', 'log', '-J', 'off')
-CLIENT_OPTIONS = 'noallwrite noclobber nocompress unlocked nomodtime normdir'
-CLIENT_LINE_END = 'local'
+# The fields every client's spec sets beyond its name, owner, root and view: production's.
+CLIENT_FIELDS = {'Options': 'noallwrite noclobber nocompress unlocked nomodtime rmdir',
+                 'SubmitOptions': 'leaveunchanged', 'LineEnd': 'local'}
 SEED_USER = 'seeder'
 UPSTREAM_USER = 'upstream'
 USER = 'dev'
@@ -96,6 +97,8 @@ def base_env(home: Path, path_prefix: list[Path]) -> dict[str, str]:
         'P4TICKETS': str(home / 'p4tickets'),
         'P4TRUST': str(home / 'p4trust'),
         'P4ALIASES': str(home / 'p4aliases-none'),
+        'P4CHARSET': 'utf8',
+        'P4IGNORE': '.p4ignore',
         # A command that opens an editor fails at once, rather than waiting on one.
         'GIT_EDITOR': 'false',
         'JJ_EDITOR': 'false',
@@ -112,6 +115,14 @@ class Server:
     @property
     def port(self) -> str:
         return f'rsh:p4d -r "{self.root}" {" ".join(_P4D_FLAGS)} -i'
+
+    @classmethod
+    def create(cls, root: Path, env: dict[str, str]) -> 'Server':
+        """A new unicode server at root, a folder not yet there, as p4d switches a root to unicode only before its
+        first use."""
+        root.mkdir()
+        run(['p4d', '-r', str(root), '-xi', *_P4D_FLAGS], root, env)
+        return cls(root)
 
     def daemon(self, port: str) -> list[str]:
         """The p4d command that serves this root on port, over TCP."""
@@ -139,7 +150,7 @@ class Server:
         env = {**base, 'P4PORT': self.port, 'P4USER': user, 'P4CLIENT': client}
         self.check(env, ws)
         spec = (f'Client:\t{client}\nOwner:\t{user}\nRoot:\t{ws}\n'
-                f'Options:\t{CLIENT_OPTIONS}\nLineEnd:\t{CLIENT_LINE_END}\n'
+                + ''.join(f'{name}:\t{value}\n' for name, value in CLIENT_FIELDS.items()) +
                 f'View:\n\t{view} //{client}/...\n')
         run(['p4', 'client', '-i'], ws, env, input=spec)
         return env
@@ -322,6 +333,13 @@ class Workspace:
         status = self.git('status', '--porcelain',
                           '--untracked-files=all').stdout
         return sorted(line[3:] for line in status.splitlines())
+
+    def tracked(self) -> list[str]:
+        """The paths the backend tracks, sorted."""
+        if self.backend == 'jj':
+            # jj lists paths with the platform's separator.
+            return sorted(path.replace('\\', '/') for path in self.jj('file', 'list').stdout.splitlines())
+        return sorted(self.git('ls-files').stdout.splitlines())
 
     def assert_clean(self) -> None:
         """Fail unless git, and with jj its working change, holds no changes."""

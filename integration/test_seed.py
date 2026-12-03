@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from integration.harness import CLIENT_OPTIONS, USER, Run, base_env, run, ztag
+from integration.harness import CLIENT_FIELDS, USER, Run, base_env, run, ztag
 from integration.seed import PROJECT
 
 REPO = Path(__file__).resolve().parent.parent
@@ -43,9 +43,9 @@ def printed_command(output: str, after: str) -> str:
 
 
 def run_as_pasted(command: str, cwd: Path) -> str:
-    """Run a printed command through the shell, in a developer's environment whose p4 settings set a charset."""
+    """Run a printed command through the shell, in a developer's environment whose p4 settings set no charset."""
     return subprocess.run(command, shell=True, check=True, cwd=cwd, capture_output=True, text=True,
-                          env={**base_env(cwd / 'home', []), 'P4CHARSET': 'utf8'}).stdout
+                          env={**base_env(cwd / 'home', []), 'P4CHARSET': 'none'}).stdout
 
 
 @pytest.fixture(scope='module')
@@ -78,7 +78,8 @@ def test_seed_prints_a_command_that_creates_a_client_for_dev(built: tuple[Path, 
     spec = run([*p4, 'client', '-o', f'{USER}-ws'], work, env).stdout
     assert f'\t{PROJECT} //{USER}-ws/...\n' in spec
     assert f'Owner:\t{USER}\n' in spec
-    assert f'Options:\t{CLIENT_OPTIONS}' in spec
+    for name, value in CLIENT_FIELDS.items():
+        assert f'\n{name}:\t{value}' in spec
     run([*p4, '-c', f'{USER}-ws', 'sync', '-n'], work, env)
 
 

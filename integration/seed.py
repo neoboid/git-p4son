@@ -6,21 +6,91 @@ import subprocess
 import sys
 from pathlib import Path
 
-from integration.harness import (CLIENT_LINE_END, CLIENT_OPTIONS, SEED_USER, UPSTREAM_USER, USER, DepotBuilder, Seed,
-                                 Server, base_env)
+from integration.harness import CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, DepotBuilder, Seed, Server, base_env, run
 
 # The depot path a scenario's workspace maps.
 PROJECT = '//depot/proj/...'
 
 
+# Production's typemap, with public Unreal extensions only; a later line wins.
+TYPEMAP = """TypeMap:
+\tbinary+l //....uasset
+\tbinary+l //....umap
+\tbinary+l //....png
+\t+w //....dll
+\t+w //....exe
+\ttext+D //....cpp
+\ttext+D //....h
+\ttext+D //....cs
+\ttext+D //....ini
+\t+l //.../resource.h
+"""
+# An allowlist: git tracks only what a line re-includes, so Content/ and Binaries/ stay out.
+GITIGNORE = """/*
+!/.gitignore
+!/.p4ignore
+!/readme.txt
+!/src/
+!/docs/
+!/Source/
+!/Config/
+!/Scripts/
+"""
+P4IGNORE = """Intermediate/
+Saved/
+DerivedDataCache/
+*.tmp
+"""
+
+
+def _binary(name: str) -> bytes:
+    return b'\0' + name.encode() + b'\0\xff'
+
+
+def _layout() -> tuple[dict[str, str | bytes], dict[str, str]]:
+    """An Unreal-like project's files under proj/, and the types those the typemap doesn't name are added with."""
+    files: dict[str, str | bytes] = {
+        'proj/.gitignore': GITIGNORE,
+        'proj/.p4ignore': P4IGNORE,
+        'proj/Source/Game/Game.cpp': '#include "Game.h"\n',
+        'proj/Source/Game/Game.h': '#pragma once\n',
+        'proj/Source/Game/Game.Build.cs': 'public class Game {}\n',
+        'proj/Source/Game/resource.h': '#define IDI_ICON 101\n',
+        'proj/Source/Game/Version.txt': '$Id$\n$Change$\n',
+        'proj/Config/DefaultGame.ini': '[/Script/Game]\nProjectName=Game\n',
+        'proj/Config/DefaultEngine.ini': '[/Script/Engine]\n',
+        'proj/Config/Generated.ini': '[Generated]\n',
+        'proj/Config/Localized.txt': 'Spelet \u00e4r ig\u00e5ng\n',
+        'proj/Config/Bom.txt': '\ufeffWith a byte order mark \u00e9\n'.encode(),
+        'proj/Config/Wide.txt': 'Wide text \u00e9\n'.encode('utf-16'),
+        'proj/Scripts/build.sh': '#!/bin/sh\necho build\n',
+    }
+    files |= {
+        f'proj/Content/Maps/Map{i:02}.umap': _binary(f'map {i}') for i in range(1, 11)}
+    files |= {
+        f'proj/Content/Props/Prop{i:03}.uasset': _binary(f'prop {i}') for i in range(1, 101)}
+    files |= {
+        f'proj/Content/UI/Icon{i:02}.png': _binary(f'icon {i}') for i in range(1, 11)}
+    files |= {
+        f'proj/Binaries/Win64/Game{i:02}.dll': _binary(f'dll {i}') for i in range(1, 19)}
+    files['proj/Binaries/Win64/Game.exe'] = _binary('game')
+    types = {'proj/Source/Game/Version.txt': 'text+k', 'proj/Config/Generated.ini': 'text+w',
+             'proj/Config/Localized.txt': 'unicode', 'proj/Config/Bom.txt': 'utf8', 'proj/Config/Wide.txt': 'utf16',
+             'proj/Scripts/build.sh': 'text+x'}
+    return files, types
+
+
 def build(depot: DepotBuilder) -> None:
-    """Submit the seed's history."""
+    """Submit the seed's history: the project in its production shape, an ordinary span, then production-style
+    changelists."""
+    layout, types = _layout()
     depot.submit('initial', 'Add the project', write={
         'proj/readme.txt': 'A project\n',
         'proj/src/main.c': 'int main() { return 0; }\n',
         'proj/src/util.c': 'int util() { return 1; }\n',
         'proj/docs/guide.txt': 'Read me first\n',
-    })
+        **layout,
+    }, types=types)
     depot.submit('edits', 'Edit main and add new', write={
         'proj/src/main.c': 'int main() { return util(); }\n',
         'proj/src/new.c': 'int new() { return 2; }\n',
@@ -28,25 +98,30 @@ def build(depot: DepotBuilder) -> None:
     depot.submit('deletes', 'Delete util and edit the guide', write={
         'proj/docs/guide.txt': 'Read me first, then the source\n',
     }, delete=['proj/src/util.c'])
+    depot.submit('content_and_source', 'Rework the props and the game code', write={
+        'proj/Source/Game/Game.cpp': '#include "Game.h"\n\nvoid Rework() {}\n',
+        **{f'proj/Content/Props/Prop{i:03}.uasset': _binary(f'prop {i}, reworked') for i in range(1, 6)},
+        'proj/Content/Props/Prop101.uasset': _binary('prop 101'),
+        'proj/Binaries/Win64/Game01.dll': _binary('dll 1, rebuilt'),
+    }, delete=['proj/Content/UI/Icon10.png'])
 
 
 def build_into(folder: Path) -> Seed:
     """Build the seed's server root in folder/root, submitting through the seeder's workspace and home beside it."""
-    server = Server(folder / 'root')
-    server.root.mkdir()
-    depot = DepotBuilder(server, folder / 'ws',
-                         base_env(folder / 'home', []), SEED_USER)
+    env = base_env(folder / 'home', [])
+    server = Server.create(folder / 'root', env)
+    depot = DepotBuilder(server, folder / 'ws', env, SEED_USER)
+    run(['p4', 'typemap', '-i'], depot.ws, depot.env, input=TYPEMAP)
     build(depot)
     return Seed(server, depot.changes)
 
 
 def describe(seed: Seed, port: str) -> str:
     """How to reach seed's server on port with p4, for a developer to look at it."""
-    p4 = f'p4 -p {shlex.quote(port)} -u {USER} -C none'
+    p4 = f'p4 -p {shlex.quote(port)} -u {USER} -C utf8'
     client = f'{USER}-ws'
-    fields = ' '.join(f'--field {shlex.quote(field)}' for field in (
-        f'Root={seed.server.root.parent / client}', f'Options={CLIENT_OPTIONS}', f'LineEnd={CLIENT_LINE_END}',
-        f'View={PROJECT} //{client}/...'))
+    fields = ' '.join(f'--field {shlex.quote(f"{name}={value}")}' for name, value in {
+        'Root': seed.server.root.parent / client, **CLIENT_FIELDS, 'View': f'{PROJECT} //{client}/...'}.items())
     return '\n'.join([
         f'Server root: {seed.server.root}',
         f'P4PORT: {port}',
@@ -60,8 +135,8 @@ def describe(seed: Seed, port: str) -> str:
         'Create a client for dev over the project:',
         f'  {p4} {fields} client -o {client} | {p4} client -i',
         '',
-        'The commands pass -p and -C none, which beat any P4PORT or P4CHARSET from a P4CONFIG file, the environment',
-        "or p4 set. The seed isn't a unicode server.",
+        'The commands pass -p and -C utf8, which beat any P4PORT or P4CHARSET from a P4CONFIG file, the environment',
+        'or p4 set. The seed is a unicode server.',
     ])
 
 

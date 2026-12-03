@@ -9,7 +9,7 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
     workspace.p4son('sync', str(workspace.changes['deletes']))
 
     assert workspace.files() == workspace.depot_files(
-        workspace.changes['deletes']) | {'.gitignore': ''}
+        workspace.changes['deletes']) | {'.gitignore': b''}
     assert workspace.sync_commits() == [
         workspace.changes['deletes'], workspace.changes['initial']]
     workspace.assert_clean()
@@ -23,7 +23,7 @@ def test_sync_takes_a_change_submitted_upstream_since(workspace: Workspace) -> N
 
     workspace.p4son('sync')
 
-    assert workspace.files()['readme.txt'] == 'A project, edited upstream\n'
+    assert workspace.files()['readme.txt'] == b'A project, edited upstream\n'
     assert workspace.last_synced() == upstream
     assert workspace.have()['//depot/proj/readme.txt'] == 2
     workspace.assert_clean()
@@ -31,7 +31,7 @@ def test_sync_takes_a_change_submitted_upstream_since(workspace: Workspace) -> N
 
 def test_sync_interrupted_partway_finishes_on_a_plain_sync(workspace: Workspace) -> None:
     workspace.start_at(workspace.changes['initial'])
-    initial, latest = (workspace.depot_files(workspace.changes[name]) | {'.gitignore': ''}
+    initial, latest = (workspace.depot_files(workspace.changes[name]) | {'.gitignore': b''}
                        for name in ('initial', 'deletes'))
     progress = workspace.dir / '.git-p4son' / 'sync-progress.toml'
     workspace.interrupt_next_p4_sync(after=2)
@@ -62,7 +62,7 @@ def test_sync_interrupted_partway_finishes_on_a_plain_sync(workspace: Workspace)
 def test_sync_interrupted_partway_is_given_up_with_abort(workspace: Workspace) -> None:
     workspace.start_at(workspace.changes['initial'])
     initial = workspace.depot_files(workspace.changes['initial']) | {
-        '.gitignore': ''}
+        '.gitignore': b''}
     have = workspace.have()
     workspace.interrupt_next_p4_sync(after=2)
     workspace.p4son('sync', str(workspace.changes['deletes']), check=False)
@@ -91,10 +91,10 @@ def test_sync_interrupted_partway_keeps_the_local_edits_made_before_the_resume(w
     workspace.p4son('sync')
 
     assert workspace.files() == workspace.depot_files(workspace.changes['deletes']) | {
-        '.gitignore': '',
-        'readme.txt': 'A project, edited while the sync was interrupted\n',
-        'src/main.c': ('<<<<<<< Perforce\nint main() { return util(); }\n=======\nint main() { return 3; }\n'
-                       '>>>>>>> local\n'),
+        '.gitignore': b'',
+        'readme.txt': b'A project, edited while the sync was interrupted\n',
+        'src/main.c': (b'<<<<<<< Perforce\nint main() { return util(); }\n=======\nint main() { return 3; }\n'
+                       b'>>>>>>> local\n'),
     }
     assert workspace.sync_commits() == [
         workspace.changes['deletes'], workspace.changes['initial']]

@@ -44,11 +44,12 @@ Perforce's downloads.
 
 ## Looking at the seed
 
-`python -m integration.seed DIR` builds the seed the scenarios start from into `DIR`, an empty or new folder, and
-prints how to reach it with `p4`: the server root, its rsh `P4PORT`, the users, the changelists by name, and the
-command that creates a client for `dev` over the project. The printed commands pass `-p` and `-C utf8`, which beat
-any `P4PORT` or `P4CHARSET` from a `P4CONFIG` file such as `~/.p4config`, the environment or `p4 set`; the seed is a
-unicode server. They are quoted for a POSIX shell; Windows is untested (#389).
+`python -m integration.seed DIR` builds the seed the scenarios start from into `DIR`, an empty or new folder, and prints
+how to reach it with `p4`: the server root, its rsh `P4PORT`, its users (`seeder`, `upstream` and `dev`, all created by
+the seed), the changelists by name, and the command that creates a client for `dev` over the project. The printed
+commands pass `-p` and `-C utf8`, which beat any `P4PORT` or `P4CHARSET` from a `P4CONFIG` file such as `~/.p4config`,
+the environment or `p4 set`; the seed is a unicode server. They are quoted for a POSIX shell; Windows is untested
+(#389).
 
 P4V connects over TCP, not rsh. `python -m integration.seed DIR --serve PORT` builds the seed, then runs p4d on
 `localhost:PORT` until Ctrl-C; connect P4V's dialog to `localhost:PORT`. The root stays in `DIR/root`, and both forms

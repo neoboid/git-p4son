@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from integration.harness import CLIENT_FIELDS, USER, Run, base_env, run, ztag
+from integration.harness import CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, Run, base_env, run, ztag
 from integration.seed import PROJECT
 
 REPO = Path(__file__).resolve().parent.parent
@@ -65,6 +65,15 @@ def test_seed_prints_a_port_that_lists_the_seeds_changelists(built: tuple[Path, 
     assert {int(number) for number in re.findall(
         r'^Change (\d+) ', listed, re.MULTILINE)} == set(changes.values())
     assert {'initial', 'edits', 'deletes'} <= set(changes)
+
+
+def test_seed_has_the_users_scenarios_use(tmp_path: Path) -> None:
+    out = seed(str(tmp_path / 'seed'), home=tmp_path / 'home').stdout
+
+    users = ztag(run(['p4', '-p', printed(out, 'P4PORT'), '-u', SEED_USER, '-ztag', 'users'], tmp_path,
+                     base_env(tmp_path / 'home', [])).stdout)
+
+    assert {user['User'] for user in users} == {SEED_USER, UPSTREAM_USER, USER}
 
 
 def test_seed_prints_a_command_that_creates_a_client_for_dev(built: tuple[Path, str]) -> None:

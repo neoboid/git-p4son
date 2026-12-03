@@ -47,6 +47,7 @@ def _binary(name: str) -> bytes:
     return b'\0' + name.encode() + b'\0\xff'
 
 
+# p4d without a licence serves at most 1000 files, which the seed's file counts must leave room under.
 def _layout() -> tuple[dict[str, str | bytes], dict[str, str]]:
     """An Unreal-like project's files under proj/, and the types those the typemap doesn't name are added with."""
     files: dict[str, str | bytes] = {
@@ -112,6 +113,9 @@ def build_into(folder: Path) -> Seed:
     server = Server.create(folder / 'root', env)
     depot = DepotBuilder(server, folder / 'ws', env, SEED_USER)
     run(['p4', 'typemap', '-i'], depot.ws, depot.env, input=TYPEMAP)
+    for user in (UPSTREAM_USER, USER):
+        run(['p4', 'user', '-f', '-i'], depot.ws, depot.env,
+            input=f'User:\t{user}\nEmail:\t{user}@example.com\nFullName:\t{user}\n')
     build(depot)
     return Seed(server, depot.changes)
 
@@ -125,8 +129,8 @@ def describe(seed: Seed, port: str) -> str:
     return '\n'.join([
         f'Server root: {seed.server.root}',
         f'P4PORT: {port}',
-        f'Users: {SEED_USER} submitted the history; scenarios use {UPSTREAM_USER} and {USER}, '
-        'and any user name connects',
+        f'Users: {SEED_USER} submitted the history; {UPSTREAM_USER} submits upstream in scenarios, and {USER} owns '
+        "the scenarios' workspaces",
         'Changelists:',
         *(f'  {number}  {name}' for name, number in seed.changes.items()),
         '',

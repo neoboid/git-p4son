@@ -170,20 +170,30 @@ class DepotBuilder:
         run(['p4', 'sync', '-q'], ws, self.env)
         self.changes = {} if changes is None else changes
 
-    def submit(self, name: str, description: str, write: dict[str, str] | None = None,
-               delete: list[str] | None = None) -> int:
-        """Submit write (depot-relative path: content, added or edited) and delete as changelist name."""
-        files = {self.ws / path: content for path,
-                 content in (write or {}).items()}
-        edited = [str(file) for file in files if file.exists()]
+    def submit(self, name: str, description: str, write: dict[str, str | bytes] | None = None,
+               delete: list[str] | None = None, types: dict[str, str] | None = None) -> int:
+        """Submit write (depot-relative path: content, added or edited) and delete as changelist name; types gives an
+        added file a type of its own over the typemap's; an edited file keeps its type."""
+        write = write or {}
+        files = {path: self.ws / path for path in write}
+        added: dict[str, list[str]] = {}
+        for path, file in files.items():
+            if not file.exists():
+                added.setdefault((types or {}).get(
+                    path, ''), []).append(str(file))
+        edited = [str(file) for file in files.values() if file.exists()]
         if edited:
             run(['p4', 'edit', *edited], self.ws, self.env)
-        for file, content in files.items():
+        for path, content in write.items():
+            file = files[path]
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(content, encoding='utf-8', newline='\n')
-        added = [str(file) for file in files if str(file) not in edited]
-        if added:
-            run(['p4', 'add', *added], self.ws, self.env)
+            if isinstance(content, bytes):
+                file.write_bytes(content)
+            else:
+                file.write_text(content, encoding='utf-8', newline='\n')
+        for filetype, paths in added.items():
+            run(['p4', 'add', *(['-t', filetype] if filetype else []),
+                *paths], self.ws, self.env)
         if delete:
             run(['p4', 'delete', *(str(self.ws / path)
                 for path in delete)], self.ws, self.env)
@@ -267,6 +277,11 @@ class Workspace:
             if step.startswith(('git ', 'jj ')) and not step.startswith('git p4son'):
                 self.run(*shlex.split(step, posix=not WINDOWS))
         self.p4son('sync', str(change))
+
+    def types(self, path: str) -> dict[str, str]:
+        """The head type of each depot file under path, such as //depot/proj/...@3."""
+        return {record['depotFile']: record['headType']
+                for record in ztag(self.p4('-ztag', 'fstat', '-T', 'depotFile,headType', path).stdout)}
 
     def have(self) -> dict[str, int]:
         """The depot files the workspace has, each with its revision."""

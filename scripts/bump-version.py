@@ -2,8 +2,9 @@
 """Bump the version of git-p4son.
 
 Workflow, run from an up-to-date main:
-  1. bump-version.py [patch|minor|major]: bump the version files and move the
-     entries under "## Unreleased" in CHANGELOG.md under the new version
+  1. bump-version.py [patch|minor|major]: once the unit tests and the
+     integration scenarios pass, bump the version files and move the entries
+     under "## Unreleased" in CHANGELOG.md under the new version
   2. (edit CHANGELOG.md if desired)
   3. bump-version.py --finalize: commit on a release-vX.Y.Z branch, push it
      and open a pull request
@@ -26,6 +27,9 @@ INIT_PY = ROOT / 'git_p4son' / '__init__.py'
 CHANGELOG = ROOT / 'CHANGELOG.md'
 
 VERSION_RE = re.compile(r'(\d+)\.(\d+)\.(\d+)')
+# The integration scenarios run git-p4son against these, on macOS and Linux
+# only for now (#389).
+INTEGRATION_TOOLS = ('p4d', 'p4', 'git', 'jj')
 
 
 def read_version(path, pattern):
@@ -111,6 +115,31 @@ def changelog_section(version, text=None):
     return m.group(1).strip() + '\n'
 
 
+def require_integration_tools():
+    """Exit unless the integration scenarios can run here."""
+    if sys.platform == 'win32':
+        print('Error: the integration scenarios run on macOS and Linux only '
+              'for now (#389). Release from one of those.', file=sys.stderr)
+        sys.exit(1)
+    missing = [tool for tool in INTEGRATION_TOOLS if not shutil.which(tool)]
+    if missing:
+        print('Error: the integration scenarios need these on PATH: '
+              f'{", ".join(missing)}. See integration/README.md.',
+              file=sys.stderr)
+        sys.exit(1)
+
+
+def require_passing(path, what):
+    """Exit unless the pytest suite in path passes."""
+    print(f'Running the {what}...', flush=True)
+    result = subprocess.run([sys.executable, '-m', 'pytest', path, '-q'],
+                            cwd=ROOT)
+    if result.returncode != 0:
+        print(f'Error: the {what} failed. Fix them before releasing.',
+              file=sys.stderr)
+        sys.exit(1)
+
+
 def prepare(args):
     """Prepare a release: bump version files and generate changelog."""
     # Read current version from pyproject.toml
@@ -149,15 +178,10 @@ def prepare(args):
     # Safety: the release must be described in CHANGELOG.md
     notes = unreleased_entries()
 
-    # Safety: all tests must pass
-    print('Running tests...')
-    result = subprocess.run(
-        [sys.executable, '-m', 'pytest', 'tests/', '-q'],
-        cwd=ROOT)
-    if result.returncode != 0:
-        print('Error: tests failed. Fix them before releasing.',
-              file=sys.stderr)
-        sys.exit(1)
+    # Safety: the unit tests and the integration scenarios must pass
+    require_integration_tools()
+    require_passing('tests/', 'unit tests')
+    require_passing('integration/', 'integration scenarios')
 
     # Update files
     replace_in_file(

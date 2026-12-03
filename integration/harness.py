@@ -115,6 +115,10 @@ class Server:
     def port(self) -> str:
         return f'rsh:p4d -r "{self.root}" {" ".join(_P4D_FLAGS)} -i'
 
+    def daemon(self, port: str) -> list[str]:
+        """The p4d command that serves this root on port, over TCP."""
+        return ['p4d', '-r', str(self.root), '-p', port, *_P4D_FLAGS]
+
     def check(self, env: dict[str, str], cwd: Path) -> None:
         """Fail unless p4, run with env in cwd, talks to this server: before anything writes to it."""
         port = run(['p4', 'set', '-q', 'P4PORT'], cwd, env).stdout.strip()

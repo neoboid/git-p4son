@@ -4,8 +4,10 @@ These run git-p4son from the outside, as a user does, against real git and jj re
 are not part of the unit tests in `tests/` or the pre-push hook. Run them by hand:
 
 ```sh
-python -m pytest integration
+python -m pytest integration -n auto --maxprocesses 8
 ```
+
+Each pytest-xdist worker builds its own venv and seed; without `pytest-xdist`, drop the `-n` options.
 
 They need `p4d`, `p4`, `git` and `jj` on `PATH`; pytest's header lists the versions found. Install p4d and p4 from
 Perforce's downloads.
@@ -26,6 +28,18 @@ Perforce's downloads.
   anything writes. Your own Perforce servers, `~/.p4enviro`, git and jj config are never read or written.
 - **Backends:** the `workspace` fixture runs each scenario once with git and once with jj. Mark a scenario
   `@pytest.mark.backends('git')` to run it on one only.
+
+## Looking at the seed
+
+`python -m integration.seed DIR` builds the seed the scenarios start from into `DIR`, an empty or new folder, and
+prints how to reach it with `p4`: the server root, its rsh `P4PORT`, the users, the changelists by name, and the
+command that creates a client for `dev` over the project. The printed commands pass `-p` and `-C none`, which beat
+any `P4PORT` or `P4CHARSET` from a `P4CONFIG` file such as `~/.p4config`, the environment or `p4 set`; the seed isn't
+a unicode server. They are quoted for a POSIX shell; Windows is untested (#389).
+
+P4V connects over TCP, not rsh. `python -m integration.seed DIR --serve PORT` builds the seed, then runs p4d on
+`localhost:PORT` until Ctrl-C; connect P4V's dialog to `localhost:PORT`. The root stays in `DIR/root`, and both forms
+print the `p4d` command that serves it again later without rebuilding.
 
 ## Writing a scenario
 

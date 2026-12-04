@@ -215,6 +215,13 @@ class TestCherryPickRefused(CherryPickTestCase):
         self.cherry_pick_fails('102', message='not clean')
         self.assertEqual(self.p4.calls, [])
 
+    def test_argument_errors_come_before_the_workspace_checks(self):
+        self.write_file('stray.txt', 'x')
+        for argv, message in ((['102', '103', '102'], 'CL 102 is given twice'),
+                              (['10x'], 'Invalid changelist number: 10x')):
+            with self.subTest(argv=argv):
+                self.cherry_pick_fails(*argv, message=message)
+
     def test_a_dry_run_refuses_a_dirty_workspace(self):
         self.write_file('stray.txt', 'x')
         self.cherry_pick_fails('102', '--dry-run', message='not clean')

@@ -45,13 +45,18 @@ def _check_submitted(changelists: list[int], workspace_dir: str) -> None:
     log.success('Submitted')
 
 
-def _plan_cherry_pick(args: argparse.Namespace, sync_revision: str) -> _CherryPickPlan:
-    """Resolve the cherry-picks against the sync branch at sync_revision; raise CommandError for one going backwards."""
-    workspace_dir = args.workspace_dir
-    changelists = [_parse_changelist(c) for c in args.changelist]
+def _parse_changelists(given: list[str]) -> list[int]:
+    """The changelist numbers given; raise CommandError for one that isn't a number or is given twice."""
+    changelists = [_parse_changelist(c) for c in given]
     for changelist in changelists:
         if changelists.count(changelist) > 1:
             raise CommandError(f'CL {changelist} is given twice')
+    return changelists
+
+
+def _plan_cherry_pick(args: argparse.Namespace, changelists: list[int], sync_revision: str) -> _CherryPickPlan:
+    """Resolve the cherry-picks against the sync branch at sync_revision; raise CommandError for one going backwards."""
+    workspace_dir = args.workspace_dir
     settings = sync_settings(workspace_dir)
     state = find_sync_state(workspace_dir, sync_revision)
     if not state.last_synced:
@@ -76,13 +81,14 @@ def _plan_cherry_pick(args: argparse.Namespace, sync_revision: str) -> _CherryPi
 
 def cherry_pick_command(args: argparse.Namespace) -> int:
     """Execute the cherry-pick command."""
+    changelists = _parse_changelists(args.changelist)
     check_no_interrupted_sync(args.workspace_dir)
     check_hooks(args.workspace_dir)
     backend = args.backend
     sync_revision = backend.prepare_sync(None)
     # Before the first p4 command, as sync.
     sync_preflight(args.workspace_dir, args.ignore_blocking_processes, backend)
-    plan = _plan_cherry_pick(args, sync_revision)
+    plan = _plan_cherry_pick(args, changelists, sync_revision)
     check_p4_workspace_clean(plan.settings.depot_root,
                              args.workspace_dir, sync_revision)
 

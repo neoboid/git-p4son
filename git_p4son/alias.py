@@ -19,6 +19,7 @@ from .common import CommandError
 from .log import log, plural
 from .lib import check_own_pending
 from .perforce import is_changelist_gone
+from .words import command
 
 
 def _print_aliases(aliases: list[tuple[str, str]], workspace_dir: str, backend: Backend) -> None:
@@ -81,7 +82,7 @@ def alias_rename_command(args: argparse.Namespace) -> int:
         old = resolve_branch_keyword(backend, workspace_dir, new_alias=False)
         if not changelist_alias_exists(old, workspace_dir):
             raise CommandError(f'Found no alias to rename: the current one would be "{old}", which doesn\'t exist. '
-                               f'Name the old alias: git p4son alias rename OLD {new}')
+                               f'Name the old alias: {command()} alias rename OLD {new}')
 
     log.heading(f'Renaming alias {old}')
     changelist = rename_changelist_alias(old, new, workspace_dir, args.force)

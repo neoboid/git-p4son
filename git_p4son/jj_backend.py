@@ -11,11 +11,12 @@ from .git import (
     commit_all, files_changed_since, get_head_commit, get_local_changes, is_ancestor, is_sync_subject, merges_above,
 )
 from .jj import Workspace, changes_revset, leave_out_case_only_ignored
-from .sync_progress import GIVE_UP, AboveCommit, StaleSyncProgress
+from .sync_progress import AboveCommit, StaleSyncProgress, give_up
 from .log import log, plural
 from .sync_branch import choose_sync_branch, sync_branch_name
 from .words import (
-    Words, base_below_sync_tip, base_not_below, has_merge, named_base, no_sync_branch, not_on_sync_tip, several_nearest,
+    Words, base_below_sync_tip, base_not_below, command, has_merge, named_base, no_sync_branch, not_on_sync_tip,
+    several_nearest,
 )
 
 
@@ -277,7 +278,7 @@ class JjBackend:
                     raise StaleSyncProgress()
             raise CommandError(f'jj bookmark "{sync_branch}" moved since the interrupted sync left it at {tip[:12]}. '
                                f'Put it back with "jj bookmark set {sync_branch} -r {tip} --allow-backwards", then run '
-                               f'"git p4son sync" again, {GIVE_UP}.')
+                               f'"{command()} sync" again, {give_up()}.')
         # Before a pass commits, the stack sync started from sits on the recorded commit too, beside the snapshot.
         start_stack = set() if start['on-sync-branch'] else {
             change for _, change, _ in workspace.changes_above(tip, f'({changes_revset([str(start["change"])])})')}
@@ -289,12 +290,12 @@ class JjBackend:
                     else f'"jj new {tip[:12]}"')
         if not is_ancestor(tip, workspace.working.commit, workspace.directory):
             raise CommandError(f'The working change is not above {sync_branch}, where the interrupted sync left its '
-                               f'files. Return to them with {back()}, then run "git p4son sync" again, {GIVE_UP}.')
+                               f'files. Return to them with {back()}, then run "{command()} sync" again, {give_up()}.')
         above = workspace.changes_above(tip)
         if start_stack & {change for _, change, _ in above}:
             raise CommandError(f'The working change is on the stack the interrupted sync started from, not on the '
-                               f'files it left on {sync_branch}. Return to them with {back()}, then run "git p4son '
-                               f'sync" again, {GIVE_UP}.')
+                               f'files it left on {sync_branch}. Return to them with {back()}, then run "{command()} '
+                               f'sync" again, {give_up()}.')
         head = get_head_commit(workspace.directory)
         log.success(f'At {tip[:12]}')
         self._sync = _Sync(sync_branch, tip, str(start['change']), bool(start['edited']),
@@ -360,7 +361,7 @@ class JjBackend:
         if resumable:
             back = '' if sync.on_sync_branch else f', which rebases your changes and returns to {sync.start}'
             log.warning(f'Staying on {sync.bookmark}: jj makes a new working change there, holding the files as '
-                        f'Perforce left them. Run "git p4son sync" to finish it{back}, {GIVE_UP}. After a "jj edit" '
+                        f'Perforce left them. Run "{command()} sync" to finish it{back}, {give_up()}. After a "jj edit" '
                         'elsewhere, return to that working change with "jj edit" first.')
         elif not sync.on_sync_branch:
             log.warning(f'Staying on {sync.bookmark}: jj makes a new working change there, holding the files as '

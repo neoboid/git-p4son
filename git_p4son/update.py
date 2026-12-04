@@ -9,6 +9,7 @@ from .git import get_head_subject
 from .included import Plan, catch_up_subject, included_count, plan_update, resolve_recorded_base
 from .lib import check_at_latest_revision, check_own_pending, edit_and_shelve, update_changelist
 from .log import log, plural
+from .words import command
 from .per_commit import message_args, run_per_commit
 from .review_tools import push_review, review_tool_config, runs_command, shelf_delay
 
@@ -90,7 +91,7 @@ def _catch_up(plan: Plan, args: argparse.Namespace, workspace_dir: str) -> bool:
 def _shelve_twice(plan: Plan, catch_up: str, changelist: str, review: Review | None, args: argparse.Namespace,
                   workspace_dir: str) -> None:
     """Shelve at the catch-up, then at the tip, so the catch-up is a patch of its own, before the new commits'."""
-    rerun = shlex.join(['git', 'p4son', *_step(changelist, args),
+    rerun = shlex.join([*command().split(), *_step(changelist, args),
                        *message_args(args.message, args.file)])
     try:
         run_per_commit(_step(changelist, args), None, plan.after, workspace_dir, args.backend,

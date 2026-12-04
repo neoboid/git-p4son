@@ -13,6 +13,7 @@ from .common import CommandError
 from .config import ensure_config_dir
 from .log import log
 from .toml_writer import format_toml
+from .words import command
 
 _Read = TypeVar('_Read')
 
@@ -120,7 +121,7 @@ def _alias_paths(name: str, workspace_dir: str) -> tuple[str, str]:
 
 def _no_alias(name: str) -> CommandError:
     return CommandError(f'No changelist alias found: {name}. '
-                        'See "git p4son alias list".')
+                        f'See "{command()} alias list".')
 
 
 def _read_record(data: dict[str, Any]) -> Record | None:

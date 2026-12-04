@@ -10,6 +10,7 @@ from .git import (
     changed_paths, commit_subject, get_commits_since, resolve_commit, sync_state,
 )
 from .log import plural
+from .words import command
 
 
 # A dropped commit's slot in the record, which no identity matches, so positions stay the CL's entry numbers.
@@ -83,7 +84,7 @@ class RecordedBase:
 
 
 def _base_fix(alias: str) -> str:
-    return f'Pass the base the CL started from, below its first commit: git p4son update {alias} -b <base>'
+    return f'Pass the base the CL started from, below its first commit: {command()} update {alias} -b <base>'
 
 
 def resolve_recorded_base(record: Record, alias: str, changelist: str, given: tuple[str, str] | None,

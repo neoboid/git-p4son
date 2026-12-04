@@ -14,12 +14,16 @@ from .config import ensure_config_dir
 from .perforce import P4SyncPreviewFile
 from .sync_merge import ChangedFile, WritableSyncFileSet
 from .toml_writer import format_key, format_value
+from .words import command
 
 VERSION = 1
 # Keeps the commits of the changes made while a sync is interrupted alive, until the sync finishes.
 INTERSYNC_REF = 'refs/git-p4son/intersync-changes'
-# The way to give up an interrupted sync, named beside each way to finish it.
-GIVE_UP = 'or "git p4son sync --abort" to give up the interrupted sync'
+
+
+def give_up() -> str:
+    """The way to give up an interrupted sync, named beside each way to finish it."""
+    return f'or "{command()} sync --abort" to give up the interrupted sync'
 
 
 class StaleSyncProgress(CommandError):
@@ -27,7 +31,7 @@ class StaleSyncProgress(CommandError):
 
     def __init__(self) -> None:
         super().__init__('The sync commits above were made after the interrupted sync, so its sync progress is '
-                         'stale. Drop it with "git p4son sync --abort".')
+                         f'stale. Drop it with "{command()} sync --abort".')
 
 
 # Keeps the commits a resume unwound from the sync branch, until the next sync replaces it.
@@ -312,7 +316,7 @@ def check_no_interrupted_sync(workspace_dir: str) -> None:
     """Raise CommandError while an interrupted sync waits to be finished, for a command that works on the files."""
     if os.path.exists(progress_path(workspace_dir)):
         raise CommandError('The files on disk are partly synced, as an interrupted sync is not finished. Run '
-                           f'"git p4son sync" to finish it first, {GIVE_UP}.')
+                           f'"{command()} sync" to finish it first, {give_up()}.')
 
 
 def remove_sync_progress(workspace_dir: str) -> None:

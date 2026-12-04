@@ -3,6 +3,7 @@
 import argparse
 
 from .common import CommandError
+from .words import command
 from .config import get_setting, set_setting_in_place
 from .log import log
 from .perforce import get_existing_p4_users, get_p4_user
@@ -82,7 +83,7 @@ def _list(workspace_dir: str) -> int:
     users = get_split_users(workspace_dir)
     if not users:
         log.info('No split users configured. Add yourself with: '
-                 'git p4son sync-split-users add --me')
+                 f'{command()} sync-split-users add --me')
         return 0
     # If the p4 user lookup fails, show the placeholder bare.
     current = (current_p4_user(workspace_dir)

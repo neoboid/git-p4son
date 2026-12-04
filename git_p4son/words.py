@@ -6,6 +6,11 @@ from dataclasses import dataclass
 from .common import CommandError
 
 
+def command() -> str:
+    """The command line that runs git-p4son, as messages name it."""
+    return 'git p4son'
+
+
 @dataclass(frozen=True)
 class Words:
     """A backend's words: its tool, what it calls a branch, and where a change's default message comes from."""
@@ -81,7 +86,7 @@ def has_merge(change: str, merge: str, sync_branch: str, words: Words) -> Comman
 def no_sync_branch(sync_branch: str, words: Words) -> CommandError:
     """The error for a sync branch or bookmark that doesn't exist."""
     return CommandError(
-        f'There is no sync {words.branch} {sync_branch}, which git p4son sync commits onto. Set [sync] branch in '
+        f'There is no sync {words.branch} {sync_branch}, which {command()} sync commits onto. Set [sync] branch in '
         f'.git-p4son/config.toml to the {words.branch} you sync onto, such as after renaming it.')
 
 

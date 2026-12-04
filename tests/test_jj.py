@@ -479,7 +479,7 @@ class TestWorkspace(JjRepoTestCase):
         """new and update open the files on disk, which would then differ from the change they read."""
         self.write_file('x.txt', 'x1\n')
         self.jj('status')
-        with open_backend(self.ws, 'jj') as backend, captured_output():
+        with open_backend(self.ws, 'jj', snapshot=True) as backend, captured_output():
             self.write_file('x.txt', 'x2\n')
             with self.assertRaisesRegex(CommandError, 'changed after jj snapshotted'):
                 backend.check_clean()

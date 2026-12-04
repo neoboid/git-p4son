@@ -18,6 +18,9 @@ _KEPT_ENV = ('PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP'
              'LC_CTYPE')
 # How every p4d on a server root runs: its log in the root, and no journal.
 _P4D_FLAGS = ('-L', 'log', '-J', 'off')
+# p4d's defaults before 2026.1, which let any user in without a password and show p4 info's serverRoot.
+_OPEN_CONFIGURABLES = ('security=0', 'dm.user.noautocreate=0', 'dm.user.setinitialpasswd=1',
+                       'dm.user.resetpassword=0', 'dm.user.hideinvalid=0', 'dm.info.hide=0', 'run.users.authorize=0')
 # The fields every client's spec sets beyond its name, owner, root and view: production's.
 CLIENT_FIELDS = {'Options': 'noallwrite noclobber nocompress unlocked nomodtime rmdir',
                  'SubmitOptions': 'leaveunchanged', 'LineEnd': 'local'}
@@ -121,10 +124,16 @@ class Server:
     @classmethod
     def create(cls, root: Path, env: dict[str, str]) -> 'Server':
         """A new unicode server at root, a folder not yet there, as p4d switches a root to unicode only before its
-        first use."""
+        first use, with p4d's open defaults from before 2026.1."""
         root.mkdir()
         run(['p4d', '-r', str(root), '-xi', *_P4D_FLAGS], root, env)
-        return cls(root)
+        server = cls(root)
+        # p4d 2026.1+ sets security=4 at a root's first start, so the open defaults go in after one.
+        run(['p4', '-p', server.port, 'info'], root, env)
+        for setting in _OPEN_CONFIGURABLES:
+            run(['p4d', '-r', str(root), *_P4D_FLAGS,
+                f'-cset {setting}'], root, env)
+        return server
 
     def daemon(self, port: str) -> list[str]:
         """The p4d command that serves this root on port, over TCP."""

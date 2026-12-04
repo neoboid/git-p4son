@@ -1385,6 +1385,10 @@ With the jj backend in a jj workspace:
   lock, and refuse files jj left untracked. You do not need a separate committed change before opening files in
   Perforce. Before a Perforce revert overwrites a file, git-p4son saves the working file and puts it back
   afterwards, keeping its bytes, line endings and permissions instead of taking git's index version.
+- A dry run takes no snapshot, so it leaves the working change and `jj op log` as they were. A dry run of `new`,
+  `update` or `review` refuses files changed or added since jj's last snapshot, as it would preview a change without
+  them. Any jj command, such as `jj status`, snapshots them; track or ignore any new file it leaves out, such as one
+  over `snapshot.max-new-file-size`.
 - `init` holds jj's working-copy lock while it sets up the git repository. It also offers to colocate jj and to
   add the `jj p4son` alias, see [Init Command](#init-command).
 

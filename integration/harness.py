@@ -288,7 +288,7 @@ class Workspace:
         done = self.init(
             colocate='yes') if self.backend == 'jj' else self.init()
         for step in _next_steps(done.stdout):
-            if step.startswith(('git ', 'jj ')) and not step.startswith('git p4son'):
+            if step.startswith(('git ', 'jj ')) and not step.startswith(('git p4son', 'jj p4son')):
                 self.run(*shlex.split(step, posix=not WINDOWS))
         self.p4son('sync', str(change))
 

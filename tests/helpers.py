@@ -1233,6 +1233,7 @@ class JjTestCase(GitRepoTestCase):
     Skipped without jj, once requires_jj or on_jj applies."""
 
     backend_name = 'jj'
+    p4son_command = 'jj p4son'
 
     def init_repo(self) -> None:
         super().init_repo()

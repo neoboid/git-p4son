@@ -167,7 +167,7 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   up `.gitignore` (from `.p4ignore` if present), creates the git repo with a first commit, records `[sync] branch` (in a
   new repo the branch `HEAD` is on; in an existing one `main` first, then `HEAD`'s branch, then a menu), runs `jj git
   init --colocate` last if asked to in an existing repo (a new one lists it as a next step, after the user's first
-  commit).
+  commit). Its next steps name `jj p4son` once it colocates jj or finds it, as the jj backend's messages do.
 
 - **`writable.py`** - Writable mode: reading and writing the `core.writable` setting and the `writable` command (shows
   the mode without an action; `enable`, `disable`, `apply`). Its helpers (`make_writable`, `make_read_only`,
@@ -214,9 +214,9 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   `ProgressRecorder` keeps it in step as `run_sync_passes` and `_resume_sync_passes` go; `read_sync_progress` reads it
   back for a resume, refusing one a newer git-p4son wrote, `check_no_interrupted_sync` refuses `new`, `update`, `review`
   and `cherry-pick` while it exists, as the files on disk are partly synced. `local_path` and `local_paths` turn stored
-  paths into local ones, and `workspace_path` a local path into a stored one, for the other modules too. `GIVE_UP` names
-  `sync --abort` beside each way to finish an interrupted sync, and `StaleSyncProgress` is the stale refusal, which an
-  abort catches.
+  paths into local ones, and `workspace_path` a local path into a stored one, for the other modules too. `give_up()`
+  names `sync --abort` beside each way to finish an interrupted sync, and `StaleSyncProgress` is the stale refusal,
+  which an abort catches.
 
 - **`per_commit.py`** - `run_per_commit` runs a git p4son command on each commit since a base branch, in-process, with
   that commit checked out through the backend, for `new --per-commit` and `update --per-commit`. The steps skip
@@ -318,12 +318,13 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   picks git or jj from `--backend`, then `core.backend`, where `auto` means jj in a jj workspace. `open_backend` holds
   the workspace's lock for the whole command, jj's lock and operation in a jj workspace and `command_lock` in a git one,
   and yields the backend in `run_command` as `args.backend`; jj snapshots the working copy first unless the command's
-  parser sets `snapshot=False`. Once the lock is released, it calls the backend's `after_lock`. `alias_for_branch`
-  resolves the `branch` keyword: the alias recording the change, or the change `nearest_change` finds below it in its
-  chain, else the suggested name, unless the command (`new_alias=True` on its parser) names a new one;
-  `resolve_branch_keyword` does so under a heading, for `run_command` and `alias rename`. `completion_backend` gives one
-  without the lock, and `workspace_lock` is `init`'s lock-only path. No command branches on jj outside the backend
-  modules and `jj.py`, apart from `init`'s offer to set jj up.
+  parser sets `snapshot=False`. While it is open, `words.naming` has every message that suggests a command line name the
+  backend's, through `words.command()`: `jj p4son` on jj, else `git p4son`. Once the lock is released, it calls the
+  backend's `after_lock`. `alias_for_branch` resolves the `branch` keyword: the alias recording the change, or the
+  change `nearest_change` finds below it in its chain, else the suggested name, unless the command (`new_alias=True` on
+  its parser) names a new one; `resolve_branch_keyword` does so under a heading, for `run_command` and `alias rename`.
+  `completion_backend` gives one without the lock, and `workspace_lock` is `init`'s lock-only path. No command branches
+  on jj outside the backend modules and `jj.py`, apart from `init`'s offer to set jj up.
 
 - **`git_backend.py`** - `GitBackend`, the git adapter: `HEAD`, `HEAD~1` as the default base, a branch as the base by
   its full ref, so that a tag of its name isn't taken for it, the nearest branch below HEAD down to the sync branch

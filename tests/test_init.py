@@ -583,6 +583,14 @@ class TestInitCommand(unittest.TestCase):
         self.assertEqual(steps[commit + 1:commit + 3],
                          ['* jj one', '* jj two'])
 
+    def test_a_new_repo_that_colocates_names_jj_p4son_in_its_next_steps(self):
+        self.mock_jj.return_value = True
+        self.mock_writable.return_value = (True, True)
+        with mock.patch('git_p4son.init.jj.colocate_steps', return_value=[]):
+            steps = self._next_steps(has_commits=False)
+        self.assertEqual(steps[-2:], ['* jj p4son sync',
+                         '* jj p4son writable apply'])
+
     def test_fresh_repo_with_writable_mode_suggests_apply(self):
         self.mock_writable.return_value = (True, True)
         self.assertIn('* git p4son writable apply',

@@ -177,6 +177,14 @@ class _SyncPlan:
         return self.state.last_synced
 
 
+def _check_changelist_args(changelists: list[str]) -> None:
+    """Raise CommandError for changelist arguments no plan could take, before anything is checked or asked."""
+    lowered = [c.lower() for c in changelists]
+    if 'last-synced' in lowered and lowered != ['last-synced']:
+        raise CommandError('The "last-synced" keyword cannot be combined '
+                           'with other changelists')
+
+
 def _plan_sync(args: argparse.Namespace, sync_revision: str) -> _SyncPlan | None:
     """Resolve what to sync from the arguments and the sync branch at sync_revision, or None when already synced.
 
@@ -196,9 +204,6 @@ def _plan_sync(args: argparse.Namespace, sync_revision: str) -> _SyncPlan | None
     # "last-synced" re-syncs the current changelist: no targets, only the catch-up pass.
     resync_last_synced = 'last-synced' in lowered
     if resync_last_synced:
-        if lowered != ['last-synced']:
-            raise CommandError('The "last-synced" keyword cannot be combined '
-                               'with other changelists')
         if not last_synced:
             raise CommandError(
                 'No previous sync found, cannot use "last-synced"')
@@ -255,6 +260,7 @@ def sync_command(args: argparse.Namespace) -> int:
     if args.force:
         log.warning('--force is deprecated, use --allow-backwards instead')
         args.allow_backwards = True
+    _check_changelist_args(args.changelist)
     backend = args.backend
     sync_revision = backend.prepare_sync(args.branch)
     # Before the first p4 command, so a workspace it refuses anyway costs no server round, nor a login.

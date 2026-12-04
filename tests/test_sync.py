@@ -374,6 +374,10 @@ class TestSync(SyncTestCase):
         self.sync_fails(message='not clean')
         self.assertEqual(self.p4.calls, [])
 
+    def test_last_synced_with_other_changelists_is_refused_before_the_workspace_checks(self):
+        self.write_file('stray.txt', 'x')
+        self.sync_fails('last-synced', '101', message='cannot be combined')
+
     def test_a_blocking_process_is_refused_before_any_p4_command(self):
         self.p4.submit(101, {'a.txt': 'a2\n'})
         self.p4.calls.clear()

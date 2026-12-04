@@ -22,6 +22,9 @@ from .sync_branch import sync_branch_name
 from .toml_writer import format_string
 
 
+# The commit id jj gives its root, which git doesn't have.
+_ROOT_COMMIT = '0' * 40
+
 USE_GIT_HINT = ('Put --backend git before the command to use git instead, '
                 'or set backend = "git" under [core] in .git-p4son/config.toml.')
 _REVISION_TEMPLATE = ('json(self) ++ "\\t" ++ empty ++ "\\t" ++ conflict'
@@ -497,6 +500,33 @@ class Workspace:
             raise CommandError('jj has not snapshotted the files above, and a dry run does not. Run "jj status" to '
                                'snapshot them, then track or ignore any it leaves out, or run without --dry-run.')
         log.success('jj has snapshotted every file')
+
+    def check_git_imported(self) -> None:
+        """Raise CommandError, after listing them, if git's HEAD or local branches moved since jj last imported them, as
+        only a snapshot imports them."""
+        moved = []
+        head = run(['git', 'rev-parse', '--verify', '--quiet', 'HEAD'], cwd=self.directory,
+                   fail_on_returncode=False).stdout
+        # jj keeps git's HEAD at the working change's first parent, unborn on the root.
+        parents = [
+            parent for parent in self.working.parents if parent != _ROOT_COMMIT]
+        if head != parents[:1]:
+            moved.append('HEAD')
+        branches = dict(line.split(' ', 1) for line in run(
+            ['git', 'for-each-ref',
+                '--format=%(refname:lstrip=2) %(objectname)', 'refs/heads/'],
+            cwd=self.directory).stdout)
+        imported = {bookmark['name']: bookmark['target'] for bookmark in map(json.loads, self.run(
+            'bookmark', 'list', '--all-remotes', '-T', 'json(self) ++ "\\n"').stdout)
+            if bookmark.get('remote') == 'git'}
+        moved += sorted(name for name in {*branches, *imported}
+                        if imported.get(name) != ([branches[name]] if name in branches else None))
+        if not moved:
+            return
+        for name in moved:
+            log.info(f'  {name}')
+        raise CommandError('jj has not imported the git changes above, and a dry run does not. Run "jj status" to '
+                           'import them, or run without --dry-run.')
 
     def check_unchanged(self) -> None:
         """Raise CommandError, after listing them, if tracked files changed since jj's snapshot."""

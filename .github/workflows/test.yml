@@ -21,23 +21,25 @@ concurrency:
 
 jobs:
   test:
-    # Latest-jj Ubuntu jobs keep the names required checks know them by, e.g. "test (3.11)".
+    # main's ruleset requires the jobs by these names, e.g. "test (3.14)" or "test (3.11, windows)".
     name: >-
       test (${{ matrix.python-version }}${{ matrix.os == 'windows-latest' && ', windows' || '' }}${{
       matrix.jj == 'floor' && ', jj floor' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # The oldest and newest Python on Windows, where git-p4son runs in production, the newest on Linux, and the oldest
+      # Python with the oldest jj, which also catches syntax the oldest Python lacks.
       matrix:
-        os: [ubuntu-latest]
-        python-version: ['3.11', '3.12', '3.13', '3.14']
-        jj: [latest]
         include:
           - os: windows-latest
-            python-version: '3.13'
+            python-version: '3.11'
             jj: latest
           - os: windows-latest
-            python-version: '3.11'
+            python-version: '3.14'
+            jj: latest
+          - os: ubuntu-latest
+            python-version: '3.14'
             jj: latest
           - os: ubuntu-latest
             python-version: '3.11'

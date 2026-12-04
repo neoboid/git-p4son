@@ -3,6 +3,8 @@
 ## Unreleased
 
 - With jj, messages that suggest a command name `jj p4son`, such as `jj p4son sync` to finish an interrupted sync
+- With jj, a dry run no longer snapshots the working copy, so it leaves the working change and `jj op log` as they
+  were. A dry run of `new`, `update` or `review` refuses files jj hasn't snapshotted yet: run `jj status` first
 
 ## 0.15.0
 

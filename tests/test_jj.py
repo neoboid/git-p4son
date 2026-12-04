@@ -683,6 +683,54 @@ class TestJjNew(JjP4RepoTestCase):
         self.p4son_fails('alias', 'show', 'branch', message='detached HEAD')
 
 
+class TestJjDryRun(JjP4RepoTestCase):
+    def build_workspace(self):
+        super().build_workspace()
+        self.jj('new', 'main', '-m', 'Change a')
+        self.edit('a.txt', 'a2\n')
+        self.jj('bookmark', 'create', 'feat', '-r', '@')
+        self.jj('new')
+
+    def jj_state(self):
+        """jj's newest operation and the working change's commit, read without a snapshot."""
+        return (self.jj('--ignore-working-copy', 'op', 'log', '-n1', '--no-graph', '-T', 'id'),
+                self.describe('@', 'commit_id'))
+
+    def test_a_dry_run_leaves_jj_as_it_was(self):
+        self.p4son('new', '-b', 'main')
+        self.p4.submit(102, {'b.txt': 'b2\n'})
+        commands = [('new', 'other', '--force', '-b', 'main'), ('update', 'feat'), ('review', 'other', '--force', '-b', 'main'),
+                    ('sync',), ('cherry-pick', '102')]
+        for command in commands:
+            with self.subTest(command=command):
+                before = self.jj_state()
+                self.p4son(*command, '--dry-run')
+                self.assertEqual(self.jj_state(), before)
+
+    def test_a_sync_dry_run_leaves_files_jj_has_not_snapshotted_alone(self):
+        self.p4.submit(101, {'b.txt': 'b2\n'})
+        for command in [('sync',), ('cherry-pick', '101')]:
+            with self.subTest(command=command):
+                self.edit(f'{command[0]}.txt', 'edited\n')
+                before = self.jj_state()
+                self.p4son(*command, '--dry-run')
+                self.assertEqual(self.jj_state(), before)
+
+    def test_a_dry_run_refuses_files_jj_has_not_snapshotted(self):
+        self.p4son('new', '-b', 'main')
+        self.edit('c.txt', 'c2\n')
+        self.edit('new.txt', 'n\n')
+        for command in [('new', 'other', '--force', '-b', 'main'), ('update', 'feat'),
+                        ('review', 'other', '--force', '-b', 'main')]:
+            with self.subTest(command=command):
+                before = self.jj_state()
+                out = self.p4son_fails(*command, '--dry-run',
+                                       message='jj has not snapshotted the files above, and a dry run does not')
+                self.assertIn('c.txt', out)
+                self.assertIn('new.txt', out)
+                self.assertEqual(self.jj_state(), before)
+
+
 class TestJjAliasInChain(JjP4RepoTestCase):
     """The branch keyword on a tip whose own change no alias records, but one further down the chain does."""
 

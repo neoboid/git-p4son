@@ -127,12 +127,11 @@ def run_pre_sync_hooks(last_synced: int | None, depot_root: str, workspace_dir: 
                            'See its output above.')
 
 
-def sync_preflight(depot_root: str, workspace_dir: str, ignore_blocking_processes: bool,
-                   backend: Backend, sync_revision: str) -> None:
-    """Gate a sync on blocking processes and clean workspaces; raise CommandError if one fails."""
+def sync_preflight(workspace_dir: str, ignore_blocking_processes: bool, backend: Backend) -> None:
+    """Gate a sync on what needs no Perforce server: blocking processes and a clean workspace; raise CommandError if
+    one fails."""
     check_no_blocking_processes(workspace_dir, ignore_blocking_processes)
     backend.check_clean()
-    check_p4_workspace_clean(depot_root, workspace_dir, sync_revision)
 
 
 @dataclass(frozen=True)
@@ -398,8 +397,8 @@ def sync_on_branch(on: OnSyncBranch, depot_root: str, last_synced: int | None, r
     last_synced, the last synced changelist, is for the hooks. A Ctrl-C or an error in the post-sync hooks stops
     them, not the return, as the sync has finished by then, and gives exit code 1."""
     backend = on.backend
-    sync_preflight(depot_root, on.workspace_dir,
-                   on.ignore_blocking_processes, backend, on.sync_revision)
+    sync_preflight(on.workspace_dir, on.ignore_blocking_processes, backend)
+    check_p4_workspace_clean(depot_root, on.workspace_dir, on.sync_revision)
     backend.start_sync()
     try:
         run_pre_sync_hooks(last_synced, depot_root,

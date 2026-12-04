@@ -24,7 +24,9 @@ from git_p4son.sync import (
     sync_command,
 )
 from git_p4son.sync_resume import _COMPARED_BYTES, _begins_depot_revision
-from git_p4son.sync_passes import SyncPass, _make_synced_files_writable, _sync_changelist, sync_preflight
+from git_p4son.sync_passes import (
+    SyncPass, _make_synced_files_writable, _sync_changelist, check_p4_workspace_clean, sync_preflight,
+)
 from tests.helpers import (
     on_jj,
     captured_output,
@@ -2167,43 +2169,38 @@ class TestSyncSplitting(SyncTestCase):
 
 
 class TestSyncPreflight(unittest.TestCase):
-    """The preflight checks blocking processes, then the git and the Perforce workspaces, in that order."""
+    """The preflight checks blocking processes, then the git workspace, in that order."""
 
     def preflight(self, ignore_blocking_processes=False):
-        sync_preflight('//ws', '/ws', ignore_blocking_processes,
-                       GitBackend('/ws'), 'main')
+        sync_preflight('/ws', ignore_blocking_processes, GitBackend('/ws'))
 
-    @mock.patch('git_p4son.sync_passes.p4_get_opened_files')
     @mock.patch('git_p4son.lib.get_dirty_files')
     @mock.patch('git_p4son.sync_passes.check_no_blocking_processes',
                 side_effect=CommandError('blocked'))
-    def test_blocking_process_stops_before_everything_else(self, mock_blocking, mock_dirty, mock_opened):
+    def test_blocking_process_stops_before_the_clean_check(self, mock_blocking, mock_dirty):
         with self.assertRaisesRegex(CommandError, 'blocked'):
             self.preflight()
         mock_blocking.assert_called_once_with('/ws', False)
         mock_dirty.assert_not_called()
-        mock_opened.assert_not_called()
 
-    @mock.patch('git_p4son.sync_passes.p4_get_opened_files', return_value=[])
     @mock.patch('git_p4son.lib.get_dirty_files', return_value=[])
     @mock.patch('git_p4son.sync_passes.check_no_blocking_processes')
-    def test_ignore_blocking_processes_is_passed_on(self, mock_blocking, _dirty, _opened):
+    def test_ignore_blocking_processes_is_passed_on(self, mock_blocking, _dirty):
         self.preflight(ignore_blocking_processes=True)
         mock_blocking.assert_called_once_with('/ws', True)
 
-    @mock.patch('git_p4son.sync_passes.p4_get_opened_files')
     @mock.patch('git_p4son.lib.get_dirty_files', return_value=[('a.txt', 'modify')])
-    def test_dirty_git_stops_before_p4(self, _dirty, mock_opened):
+    def test_dirty_git_fails_it(self, _dirty):
         with self.assertRaisesRegex(CommandError, 'not clean'):
             self.preflight()
-        mock_opened.assert_not_called()
 
+
+class TestP4WorkspaceClean(unittest.TestCase):
     @mock.patch('git_p4son.sync_passes.get_tracked_files', return_value={'a.txt'})
     @mock.patch('git_p4son.sync_passes.p4_get_opened_files', return_value=[('a.txt', 'modify')])
-    @mock.patch('git_p4son.lib.get_dirty_files', return_value=[])
-    def test_p4_opened_files_the_sync_branch_tracks_fail_it(self, _dirty, _opened, mock_tracked):
-        with self.assertRaisesRegex(CommandError, 'p4-opened files tracked by git'):
-            self.preflight()
+    def test_p4_opened_files_the_sync_branch_tracks_fail_it(self, _opened, mock_tracked):
+        with captured_output(), self.assertRaisesRegex(CommandError, 'p4-opened files tracked by git'):
+            check_p4_workspace_clean('//ws', '/ws', 'main')
         mock_tracked.assert_called_once_with(['a.txt'], '/ws', 'main')
 
 

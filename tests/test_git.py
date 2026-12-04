@@ -1055,6 +1055,13 @@ class TestGetChangedFiles(GitRepoTestCase):
         # Without the stale stat data, git reads b.txt and finds it differs from the index.
         self.assertEqual(self.git('diff', '--name-only'), 'b.txt\nd.txt')
 
+    def test_leaves_an_intent_to_add_file_the_revision_does_not_hold_alone(self):
+        # jj keeps a file its working change adds as intent-to-add, which git diff lists against any revision.
+        self.write_bytes('c.txt', b'new\n')
+        self.git('add', '-N', 'c.txt')
+        self.assertEqual(get_changed_files('HEAD', self.ws, 'none'), [])
+        self.assertEqual(self.git('diff', '--cached', '--name-only'), '')
+
 
 class TestGetDirtyFiles(unittest.TestCase):
     @mock.patch('git_p4son.git.run')

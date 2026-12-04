@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- With jj, giving up an interrupted sync with `--abort` no longer leaves an empty file staged in git's index for
+  each file the sync had added
+
 ## 0.15.1
 
 - `sync` and `cherry-pick` refuse a dirty workspace before contacting the Perforce server, and their dry runs now run

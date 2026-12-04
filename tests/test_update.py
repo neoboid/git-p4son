@@ -323,7 +323,7 @@ class TestUpdatePerCommit(UpdateTestCase):
         self.command_fails(update_command, ['update', '101', '--per-commit', '--shelve', '-b', 'main'],
                            message=r'Step 2 of 2 failed at \w+ Replace b with c: p4 said no\n'
                                    r'After fixing the problem, resume with: '
-                                   rf'git p4son update 101 --shelve --per-commit -b {first_commit}$')
+                                   rf'{self.p4son_command} update 101 --shelve --per-commit -b {first_commit}$')
 
     def fail_first_step(self, argv, **overrides):
         """Run update with argv and the first step failing; returns the error message."""
@@ -351,7 +351,7 @@ class TestUpdatePerCommit(UpdateTestCase):
     def test_dry_run_prints_the_steps(self):
         out = self.update('--dry-run')
         self.assertRegex(out, r'Step 1 of 2: \w+ Change a\nStep 2 of 2: \w+ Replace b with c\n'
-                         r'\[ok\] Would run 2 steps, git p4son update 101\n')
+                         rf'\[ok\] Would run 2 steps, {self.p4son_command} update 101\n')
         # Only the reads that check the CL is the user's.
         self.assertEqual(
             self.p4.calls, [['-ztag', 'describe', '-s', '-m1', '101'], ['-ztag', 'info']])
@@ -471,7 +471,7 @@ class TestUpdateIncluded(IncludedTestCase):
         start_patch(self, 'git_p4son.cli.update_command',
                     side_effect=fail_second)
         self.command_fails(update_command, ['update', '101', '--per-commit'],
-                           message=r'resume with: git p4son update 101 --per-commit$')
+                           message=rf'resume with: {self.p4son_command} update 101 --per-commit$')
         self.update('--per-commit')
         self.assertEqual(self.included(), 4)
 

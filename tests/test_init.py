@@ -530,6 +530,8 @@ class TestInitCommand(unittest.TestCase):
         self.mock_jj = start_patch(
             self, 'git_p4son.init._configure_jj', return_value=False)
         self.mock_colocate = start_patch(self, 'git_p4son.init.jj.colocate')
+        # Some tests mock os.path.exists, which Path.exists calls from Python 3.14 on.
+        start_patch(self, 'git_p4son.jj.is_workspace', return_value=False)
 
     def _make_args(self):
         return mock.Mock(spec=['command', 'verbose'])

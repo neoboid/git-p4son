@@ -7,6 +7,7 @@ from .backend import alias_for_branch_or_none
 from .changelist_store import Review, alias_review, changelist_alias_exists, mark_review_started, \
     set_review_tool
 from .common import CommandError, run_interactive
+from .words import command
 from .config import ConfigError, load_config, set_setting_in_place
 from .configured_command import PERFORCE_VARIABLES, check_command_table, command_line
 from .log import log
@@ -51,7 +52,7 @@ def review_tool_config(tool: str, workspace_dir: str) -> dict[str, list[str]]:
     if not isinstance(config, dict):
         raise CommandError(f'Review tool {tool} is not configured. The review tools are: '
                            f'{", ".join(review_tool_names(workspace_dir))}. Configure it again, or record another tool '
-                           'with "git p4son review-tool set".')
+                           f'with "{command()} review-tool set".')
     return check_command_table(config, _KEYS, _BUILT_IN, f'[{_SECTION}.{tool}]')
 
 

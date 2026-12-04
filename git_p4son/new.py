@@ -16,6 +16,7 @@ from .git import resolve_commit
 from .included import new_record
 from .lib import check_at_latest_revision, create_changelist, edit_and_shelve
 from .log import log
+from .words import command
 from .per_commit import run_per_commit
 from .review_tools import SWARM, push_review, resolve_review_tool, runs_command, shelf_delay
 
@@ -71,7 +72,7 @@ def new_command(args: argparse.Namespace) -> int:
             raise
         target = [args.alias] if args.alias else [
             changelist, '-b', args.base_given]
-        rerun = shlex.join(['git', 'p4son', 'update', *target, *(['--shelve'] if args.shelve or args.review else []),
+        rerun = shlex.join([*command().split(), 'update', *target, *(['--shelve'] if args.shelve or args.review else []),
                             *_ignore_out_of_date(args)])
         raise CommandError(f'{error}\nCL {changelist} is created. Once fixed, run: {rerun}',
                            error.returncode) from error
@@ -84,7 +85,7 @@ def new_command(args: argparse.Namespace) -> int:
             if args.per_commit_step:
                 raise
             rerun = shlex.join(
-                ['git', 'p4son', 'update', args.alias, '--shelve', *_ignore_out_of_date(args)])
+                [*command().split(), 'update', args.alias, '--shelve', *_ignore_out_of_date(args)])
             raise CommandError(f'{error}\nCL {changelist} is created and shelved. Once the tool works, run: {rerun}',
                                error.returncode) from error
     if record is not None:
@@ -110,7 +111,7 @@ def _check_one_alias_per_change(alias: str, change: str | None, workspace_dir: s
         return
     changelist = load_changelist_alias(name, workspace_dir)
     raise CommandError(f'Alias "{name}" already records this jj change, for CL {changelist}. Run '
-                       f'"git p4son update {name}" to update it, or pass --force to move the record to "{alias}".')
+                       f'"{command()} update {name}" to update it, or pass --force to move the record to "{alias}".')
 
 
 def _ignore_out_of_date(args: argparse.Namespace) -> list[str]:

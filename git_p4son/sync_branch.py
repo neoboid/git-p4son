@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 from .common import CommandError
+from .words import command
 from .config import get_setting
 
 DEFAULT_SYNC_BRANCH = 'main'
@@ -26,7 +27,7 @@ def choose_sync_branch(workspace_dir: str, branch: str | None, exists: Callable[
     if name is None:
         if not exists(DEFAULT_SYNC_BRANCH):
             raise CommandError(
-                f'No sync {kind}. Set [sync] branch in .git-p4son/config.toml, or run git p4son init.')
+                f'No sync {kind}. Set [sync] branch in .git-p4son/config.toml, or run {command()} init.')
         return DEFAULT_SYNC_BRANCH
     if not exists(name):
         raise CommandError(f'Sync {kind} "{name}" does not exist')

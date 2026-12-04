@@ -8,6 +8,7 @@ from datetime import timedelta
 from typing import Callable
 
 from .common import CommandError
+from .words import command
 from .config import get_setting, set_setting_in_place
 from .git import list_tracked_files
 from .log import log, plural
@@ -19,7 +20,7 @@ def check_not_allwrite(spec: P4ClientSpec | None) -> None:
     if spec and spec.allwrite:
         raise CommandError('The workspace\'s client spec has the allwrite option, which git-p4son does not support. '
                            'Change it to noallwrite with "p4 client", then run the command again. To keep tracked '
-                           'files writable, use "git p4son writable enable".')
+                           f'files writable, use "{command()} writable enable".')
 
 
 def is_writable_mode(workspace_dir: str) -> bool:

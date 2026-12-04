@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from .backend import Backend
 from .common import CommandError, RunError
+from .words import command
 from .git import (
     SyncState, files_changed_outside_syncs, format_cherry_pick_subject, format_sync_subject, get_head_commit,
     get_tracked_files, sync_state,
@@ -17,7 +18,7 @@ from .depot import resolve_depot_root
 from .log import log, plural
 from .processes import check_no_blocking_processes
 from .sync_progress import (
-    GIVE_UP, LocalChange, NoProgress, PassLists, ProgressPass, ProgressRecorder, SyncProgress, local_path, local_paths,
+    LocalChange, NoProgress, PassLists, ProgressPass, ProgressRecorder, SyncProgress, give_up, local_path, local_paths,
     progress_path, workspace_path,
 )
 from .sync_merge import (
@@ -176,7 +177,7 @@ def _sync_changelist(sync_pass: SyncPass, depot_root: str, workspace_dir: str,
                        e.returncode, workspace_dir)
     except P4SyncAbortError as e:
         log.info(str(e))
-        then = (f'run "git p4son sync" to finish, {GIVE_UP}' if os.path.exists(progress_path(workspace_dir))
+        then = (f'run "{command()} sync" to finish, {give_up()}' if os.path.exists(progress_path(workspace_dir))
                 else 'commit or restore the synced files before syncing again')
         raise CommandError(
             'Aborting sync: p4 could not replace a file, most likely because '

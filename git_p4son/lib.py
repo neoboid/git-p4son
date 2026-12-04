@@ -35,6 +35,7 @@ from .perforce import (
     save_changelist_spec,
 )
 from .writable import is_writable_mode, restore_writable
+from .words import command
 
 
 DRY_RUN_CHANGELIST = '<changelist>'
@@ -208,7 +209,7 @@ def check_at_latest_revision(args: argparse.Namespace, base_branch: str | None, 
     if stale:
         for file in stale:
             log.info(f'{file.path} ({_revisions(file)})')
-        raise CommandError('Files in the change are not at the latest revision. Run "git p4son sync", rebase the '
+        raise CommandError(f'Files in the change are not at the latest revision. Run "{command()} sync", rebase the '
                            'change onto it and try again, or pass --ignore-out-of-date to shelve anyway.')
     log.success(f'{plural(len(files), "file")} at the latest revision')
 

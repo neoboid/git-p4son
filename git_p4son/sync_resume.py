@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 from .backend import Backend
 from .common import CommandError, RevisionNotFoundError
+from .words import command
 from .git import (
     SyncState, commit_files, delete_ref, is_sync_subject, get_files_at_commits,
     get_blob_oids, join_commits, resolve_commit, restore_files, set_ref,
@@ -16,8 +17,8 @@ from .git import (
 from .log import log, plural
 from .processes import check_no_blocking_processes
 from .sync_progress import (
-    GIVE_UP, INTERSYNC_COMMITS_REF, INTERSYNC_REF, AboveCommit, IntersyncFile, IntersyncSave, PassLists,
-    ProgressPass, ProgressRecorder, SyncProgress, local_path, local_paths, StaleSyncProgress, remove_sync_progress,
+    INTERSYNC_COMMITS_REF, INTERSYNC_REF, AboveCommit, IntersyncFile, IntersyncSave, PassLists,
+    ProgressPass, ProgressRecorder, SyncProgress, give_up, local_path, local_paths, StaleSyncProgress, remove_sync_progress,
     workspace_path, write_sync_progress,
 )
 from .sync_merge import IntersyncChange, WritableSyncFileSet
@@ -212,8 +213,8 @@ def _refuse_links(paths: list[str]) -> None:
         for path in paths:
             log.info(path)
         raise CommandError('The files above are symlinks made or changed while the sync was interrupted, which '
-                           'git-p4son cannot keep. Remove them or put them back, then run "git p4son sync" again, '
-                           f'{GIVE_UP}.')
+                           f'git-p4son cannot keep. Remove them or put them back, then run "{command()} sync" again, '
+                           f'{give_up()}.')
 
 
 def _refuse_folders(paths: list[str]) -> None:
@@ -223,7 +224,7 @@ def _refuse_folders(paths: list[str]) -> None:
             log.info(path)
         raise CommandError('The folders above were made while the sync was interrupted where git-p4son can keep only '
                            'files: a git repository, or a folder in place of a file. Remove them or move them out of '
-                           f'the workspace, then run "git p4son sync" again, {GIVE_UP}.')
+                           f'the workspace, then run "{command()} sync" again, {give_up()}.')
 
 
 def _log_paths(heading: str, paths: list[str]) -> None:
@@ -488,8 +489,8 @@ def _check_no_plan_options(args: argparse.Namespace) -> None:
     if given:
         them = 'it' if len(given) == 1 else 'them'
         raise CommandError(f'{", ".join(given)} would change the plan of the interrupted sync, which a resume runs as '
-                           f'it was made. Run "git p4son sync" without {them} to finish the interrupted sync, '
-                           f'or "git p4son sync --abort" without {them} to give it up.')
+                           f'it was made. Run "{command()} sync" without {them} to finish the interrupted sync, '
+                           f'or "{command()} sync --abort" without {them} to give it up.')
 
 
 def _drop_stale_progress(progress: SyncProgress, workspace_dir: str, dry_run: bool) -> int:
@@ -520,8 +521,8 @@ def resume_interrupted_sync(args: argparse.Namespace, progress: SyncProgress) ->
     # [start] and the sync branch's shape are the backend's, as much a part of the plan as its passes.
     recorded = progress.start['backend']
     if recorded != backend.words.tool:
-        raise CommandError(f'The interrupted sync ran with the {recorded} backend. Run "git p4son --backend '
-                           f'{recorded} sync" to finish it, or "git p4son --backend {recorded} sync --abort" to give '
+        raise CommandError(f'The interrupted sync ran with the {recorded} backend. Run "{command()} --backend '
+                           f'{recorded} sync" to finish it, or "{command()} --backend {recorded} sync --abort" to give '
                            'it up.')
     subject = progress.passes[0].subject if progress.passes else None
     try:
@@ -539,7 +540,7 @@ def resume_interrupted_sync(args: argparse.Namespace, progress: SyncProgress) ->
     if abort_to is not None:
         if abort_to.last_synced is None:
             raise CommandError('The interrupted sync is the workspace\'s first, so there is no synced changelist to '
-                               'go back to. Run "git p4son sync" to finish it.')
+                               f'go back to. Run "{command()} sync" to finish it.')
         log.heading(f'Aborting the interrupted sync: back to {abort_to}')
     elif progress.aborting:
         back_to = find_sync_state(workspace_dir, progress.tip)

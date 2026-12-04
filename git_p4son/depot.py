@@ -6,6 +6,7 @@ from .common import CommandError, normalize_workspace_path
 from .config import get_setting
 from .log import log
 from .perforce import P4ClientSpec, get_client_spec, p4_depot_root_exists
+from .words import command
 
 # Substituted with the client name on each use, so the config survives a workspace rename.
 WORKSPACE_PLACEHOLDER = '$(workspace)'
@@ -52,7 +53,7 @@ def resolve_depot_root(workspace_dir: str) -> ResolvedDepot:
     depot_root = get_depot_root(workspace_dir)
     if not depot_root:
         raise CommandError(
-            'No depot root configured. Run "git p4son init" first.')
+            f'No depot root configured. Run "{command()} init" first.')
 
     client_spec = get_client_spec(workspace_dir)
     if WORKSPACE_PLACEHOLDER in depot_root and not client_spec:

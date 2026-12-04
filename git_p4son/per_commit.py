@@ -11,6 +11,7 @@ from .backend import Backend
 from .common import CommandError
 from .git import branch_name, get_commits_since, resolve_commit
 from .log import log, plural
+from .words import command
 
 
 def _parse(step: list[str], base: str | None, message: str | None, workspace_dir: str,
@@ -52,9 +53,9 @@ def _resume_hint(rest: list[str], resume_after: str | None, message: str | None,
     if note is None:
         return None
     base = [] if resume_after is None else ['-b', resume_after]
-    command = shlex.join(['git', 'p4son', *rest, '--per-commit',
-                          *message_args(message, message_file), *base])
-    return f'{note} After fixing the problem, resume with: {command}'.lstrip()
+    line = shlex.join([*command().split(), *rest, '--per-commit',
+                      *message_args(message, message_file), *base])
+    return f'{note} After fixing the problem, resume with: {line}'.lstrip()
 
 
 def run_per_commit(first: list[str], rest: list[str] | None, base_branch: str, workspace_dir: str,
@@ -88,13 +89,13 @@ def run_per_commit(first: list[str], rest: list[str] | None, base_branch: str, w
     steps = [first] + [rest] * (len(commits) - 1)
     names = [(f'{number} of {len(commits)}', f'{commit[:7]} {subject}')
              for number, (commit, subject) in enumerate(commits, 1)]
-    ran = ', then '.join(f'git p4son {shlex.join(step)}' for step in (
+    ran = ', then '.join(f'{command()} {shlex.join(step)}' for step in (
         [first] if rest == first else steps[:2]))
     if dry_run:
         if message is not None:
             log.heading('Changelist description')
             log.info(message)
-            log.success(f'For step 1, git p4son {shlex.join(first)}')
+            log.success(f'For step 1, {command()} {shlex.join(first)}')
         log.heading(f'Planning {total}')
         for name, label in names:
             log.info(_title(name, label))
@@ -109,7 +110,7 @@ def run_per_commit(first: list[str], rest: list[str] | None, base_branch: str, w
                 # Entered here, so finding where to return reads as part of the first checkout.
                 checkout = stack.enter_context(backend.checkouts())
             checkout(commit)
-            log.success(f'Checked out, running git p4son {shlex.join(step)}')
+            log.success(f'Checked out, running {command()} {shlex.join(step)}')
             step_message = message if number == 1 else None
             with_base = base_to == 'every step' or (
                 base_to == 'the first step' and number == 1)

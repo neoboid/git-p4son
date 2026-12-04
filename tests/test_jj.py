@@ -445,6 +445,35 @@ class TestIgnoredCheck(JjRepoTestCase):
 
 
 class TestWorkspace(JjRepoTestCase):
+    def test_without_a_snapshot_check_clean_refuses_the_files_jj_has_not_snapshotted(self):
+        self.write_file('b.txt', 'b2\n')
+        self.write_file('c.txt', 'c\n')
+        with self.operation(snapshot=False) as workspace, captured_output() as out, \
+                self.assertRaisesRegex(CommandError, 'jj has not snapshotted the files above, and a dry run does not'):
+            workspace.check_clean()
+        self.assertIn('~ b.txt', out.getvalue())
+        self.assertIn('? c.txt', out.getvalue())
+
+    def test_without_a_snapshot_check_clean_says_to_track_or_ignore_a_file_jj_leaves_out(self):
+        self.jj('config', 'set', '--repo', 'snapshot.max-new-file-size', '10')
+        self.write_file('big.txt', 'more than ten bytes\n')
+        self.jj('status')
+        with self.operation(snapshot=False) as workspace, captured_output() as out, \
+                self.assertRaisesRegex(CommandError, 'then track or ignore any it leaves out'):
+            workspace.check_clean()
+        self.assertIn('? big.txt', out.getvalue())
+
+    def test_without_a_snapshot_check_clean_passes_files_jj_has_snapshotted(self):
+        self.write_file('b.txt', 'b2\n')
+        self.jj('status')
+        with self.operation(snapshot=False) as workspace:
+            workspace.check_clean()
+
+    def test_a_snapshot_takes_in_the_files_check_clean_would_refuse_without_one(self):
+        self.write_file('b.txt', 'b2\n')
+        with self.operation() as workspace:
+            workspace.check_clean()
+
     def test_tip_is_the_parent_of_an_empty_new_change(self):
         with self.operation() as workspace:
             self.assertEqual(workspace.tip.commit, self.commit_of('feat'))

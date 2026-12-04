@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from integration.harness import Server, Workspace, base_env, run
+from integration.harness import WINDOWS, Server, Workspace, base_env, check_room_for_jj, run
 
 
 def test_a_new_server_lets_anyone_in_and_shows_its_root(tmp_path: Path) -> None:
@@ -15,6 +15,13 @@ def test_a_new_server_lets_anyone_in_and_shows_its_root(tmp_path: Path) -> None:
     server.check(env, tmp_path)
     assert run(['p4', 'depots'], tmp_path,
                env).stdout.startswith('Depot depot ')
+
+
+@pytest.mark.skipif(not WINDOWS, reason="jj's path limit is Windows' 260 characters")
+def test_a_workspace_too_deep_for_jj_on_windows_is_refused() -> None:
+    check_room_for_jj(Path('C:/' + 'x' * 95, 'ws'))
+    with pytest.raises(RuntimeError, match='too deep for jj'):
+        check_room_for_jj(Path('C:/' + 'x' * 96, 'ws'))
 
 
 @pytest.mark.backends('git')

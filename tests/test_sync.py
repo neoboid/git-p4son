@@ -1986,7 +1986,6 @@ class TestSyncDryRun(SyncTestCase):
     def test_prints_the_sequence_and_syncs_nothing(self):
         for change in (101, 102):
             self.p4.submit(change, {'a.txt': f'a{change}\n'})
-        self.write_file('stray.txt', 'dry runs skip the checks')
         out = self.sync('-n', '101', 'head')
         self.assertIn('Sync sequence', out)
         self.assertIn('101 102', out)

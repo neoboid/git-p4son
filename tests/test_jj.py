@@ -697,12 +697,14 @@ class TestJjDryRun(JjP4RepoTestCase):
                 self.describe('@', 'commit_id'))
 
     def test_a_dry_run_leaves_jj_as_it_was(self):
-        self.p4son('new', '-b', 'main')
-        self.p4.submit(102, {'b.txt': 'b2\n'})
-        commands = [('new', 'other', '--force', '-b', 'main'), ('update', 'feat'), ('review', 'other', '--force', '-b', 'main'),
-                    ('sync',), ('cherry-pick', '102')]
+        self.p4.submit(101, {'b.txt': 'b2\n'})
+        # sync and cherry-pick first, as they refuse the files new opens in Perforce.
+        commands = [('sync',), ('cherry-pick', '101'), ('new', 'other', '--force', '-b', 'main'), ('update', 'feat'),
+                    ('review', 'other', '--force', '-b', 'main')]
         for command in commands:
             with self.subTest(command=command):
+                if command[0] == 'new':
+                    self.p4son('new', '-b', 'main')
                 before = self.jj_state()
                 self.p4son(*command, '--dry-run')
                 self.assertEqual(self.jj_state(), before)

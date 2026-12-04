@@ -153,12 +153,16 @@ def get_changed_files(revision: str, workspace_dir: str, eol_conversion: str | N
         return []
     # The index can trust stale stat data for a same-size edit, so recheck those listed against an index without any.
     changed = []
+    held = []
     with _index_from(revision, workspace_dir) as env:
         for paths in _batches(listed):
             res = run([*_git_for(eol_conversion), '--literal-pathspecs', 'diff', '--name-only', '-z', '--', *paths],
                       cwd=workspace_dir, env=env, text=False)
             changed.extend(_nul_fields(res.stdout))
-    unchanged = set(listed) - set(changed)
+            # A file the revision doesn't hold, such as jj's intent-to-add entry for a new file, has no stale stat data.
+            held.extend(_nul_fields(run(['git', '--literal-pathspecs', 'ls-files', '-z', '--', *paths],
+                                        cwd=workspace_dir, env=env, text=False).stdout))
+    unchanged = set(held) - set(changed)
     _clear_index_stat(
         [path for path in listed if path in unchanged], workspace_dir)
     return changed

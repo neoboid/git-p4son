@@ -1,8 +1,20 @@
 """Checks of the harness's own readers, which every scenario's expectations come from."""
 
+from pathlib import Path
+
 import pytest
 
-from integration.harness import Workspace
+from integration.harness import Server, Workspace, base_env, run
+
+
+def test_a_new_server_lets_anyone_in_and_shows_its_root(tmp_path: Path) -> None:
+    env = base_env(tmp_path / 'home', [])
+    server = Server.create(tmp_path / 'root', env)
+    env = {**env, 'P4PORT': server.port, 'P4USER': 'newcomer'}
+
+    server.check(env, tmp_path)
+    assert run(['p4', 'depots'], tmp_path,
+               env).stdout.startswith('Depot depot ')
 
 
 @pytest.mark.backends('git')

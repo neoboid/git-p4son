@@ -11,7 +11,8 @@ python -m pytest integration -n auto --maxprocesses 8
 Each pytest-xdist worker builds its own venv and seed; without `pytest-xdist`, drop the `-n` options.
 
 They need `p4d`, `p4`, `git` and `jj` on `PATH`; pytest's header lists the versions found. Install p4d and p4 from
-Perforce's downloads.
+Perforce's downloads. p4d 2026.1 and later start a new root secure, with passwords required; the harness sets each
+root it creates back to the open defaults of earlier versions, so scenarios log in as any user without one.
 
 ## How a run works
 

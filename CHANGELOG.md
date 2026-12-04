@@ -4,6 +4,7 @@
 
 - With jj, giving up an interrupted sync with `--abort` no longer leaves an empty file staged in git's index for
   each file the sync had added
+- Python 3.14 is supported, and tested in CI
 
 ## 0.15.1
 

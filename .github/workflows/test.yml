@@ -1,10 +1,9 @@
 name: Tests
 
+# No run on a push to main: main requires an up-to-date branch, so the pull request's run tested the tree that lands.
 on:
-  push:
-    branches: [main]
   pull_request:
-  # publish.yml runs these jobs before publishing a commit that main's run has not tested, as a manual run can.
+  # publish.yml runs these jobs before publishing a commit no pull request run has tested, as a manual run can.
   workflow_call:
 
 permissions:
@@ -15,7 +14,7 @@ env:
   JJ_LATEST: 0.47.1
   JJ_FLOOR: 0.41.0
 
-# A newer push to a pull request replaces its run in progress; runs on main all finish.
+# A newer push to a pull request replaces its run in progress.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

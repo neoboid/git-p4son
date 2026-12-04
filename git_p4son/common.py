@@ -233,14 +233,13 @@ else:
 def _exits_within(process: subprocess.Popen[str], seconds: float) -> bool:
     """Whether process exits within seconds."""
     deadline = time.monotonic() + seconds
-    while True:
-        try:
-            # In slices, as a Ctrl-C does not interrupt a wait on Windows.
-            process.wait(timeout=0.1)
-            return True
-        except subprocess.TimeoutExpired:
-            if time.monotonic() >= deadline:
-                return False
+    # Polled, as a Ctrl-C does not interrupt a wait on Windows, and on Python 3.11 one that lands in a timed wait
+    # waits for the process to exit.
+    while process.poll() is None:
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 def _stop(process: subprocess.Popen[str], by_ctrl_c: bool) -> None:

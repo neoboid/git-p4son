@@ -2,15 +2,12 @@
 
 ## Unreleased
 
-- `sync` and `cherry-pick` check for blocking processes and uncommitted changes before they ask the Perforce server
-  anything, so a workspace they refuse no longer needs a login first. A workspace with uncommitted changes is now
-  refused even when there is nothing to sync. A dry run now runs every check a real run does, so one that passes means
-  the sync will start
-- With jj, messages that suggest a command name `jj p4son`, such as `jj p4son sync` to finish an interrupted sync
-- With jj, a dry run no longer snapshots the working copy, so it leaves the working change and `jj op log` as they
-  were. A dry run of a command that checks the workspace, such as `new` or `sync`, refuses files jj hasn't
-  snapshotted yet, and any dry run of a command that would snapshot refuses git changes jj hasn't imported, such as
-  a `git commit` or `git branch` since the last jj command: run `jj status` first
+## 0.15.1
+
+- `sync` and `cherry-pick` refuse a dirty workspace before contacting the Perforce server, and their dry runs now run
+  every check
+- With jj, a dry run no longer changes anything in jj
+- With jj, messages suggest `jj p4son` commands
 
 ## 0.15.0
 

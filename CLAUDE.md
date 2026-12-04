@@ -89,7 +89,12 @@ When bumping the minimum Python version, update all of these locations:
 - `pyproject.toml` (`requires-python`, classifiers and `[tool.mypy] python_version`)
 - `README.md` (install requirements)
 - `CLAUDE.md` (this file, development commands section)
-- `.github/workflows/test.yml` (CI test matrix, which `publish.yml` requires to pass before releasing)
+- `.github/workflows/test.yml` (CI test matrix, which `publish.yml` requires to pass before releasing): the
+  oldest-Python jobs, `test (3.11, windows)` and `test (3.11, jj floor)`, and the required checks of `main`'s
+  ruleset of those names
+
+CI tests the oldest and the newest supported Python, not those between. When a Python releases, move the newest
+jobs to it, with the ruleset's required checks and `pyproject.toml`'s classifiers.
 
 ## jj Version
 

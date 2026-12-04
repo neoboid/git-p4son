@@ -240,6 +240,8 @@ class WorkspaceTestCase(unittest.TestCase):
 
     # The backend run_command opens, as --backend would choose it; None follows core.backend.
     backend_name: str | None = None
+    # The command line the backend's messages name.
+    p4son_command = 'git p4son'
 
     def setUp(self) -> None:
         super().setUp()

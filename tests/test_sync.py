@@ -466,7 +466,7 @@ class TestSyncLocalChanges(SyncTestCase):
             with self.subTest(options):
                 self.p4.options = options
                 self.sync_fails('101', message='allwrite option, which git-p4son does not support.*noallwrite.*'
-                                '"git p4son writable enable"')
+                                f'"{self.p4son_command} writable enable"')
                 self.assertEqual(self.git('rev-parse', 'HEAD'), head)
                 self.assertEqual(self.p4.have, 100)
 
@@ -1215,7 +1215,7 @@ class TestSyncIntersync(SyncTestCase):
         progress = self.sync_progress_file()
         head = self.git('rev-parse', 'HEAD')
         out = self.sync_fails(message='made while the sync was interrupted where git-p4son can keep only files.*'
-                              '"git p4son sync --abort"')
+                              f'"{self.p4son_command} sync --abort"')
         self.assertIn('tool/', out.splitlines())
         self.assertEqual(self.sync_progress_file(), progress)
         self.assertEqual(self.git('rev-parse', 'HEAD'), head)
@@ -1256,7 +1256,7 @@ class TestWhileInterrupted(SyncTestCase):
                      ['--allow-backwards'], ['-f'], ['--abort', '102']):
             with self.subTest(argv=argv):
                 out = self.sync_fails(*argv, message='would change the plan of the interrupted sync.*'
-                                      '"git p4son sync --abort"')
+                                      f'"{self.p4son_command} sync --abort"')
                 self.assertNotIn('Resuming the interrupted sync', out)
         self.assertEqual(self.sync_progress_file(), progress)
 
@@ -1294,8 +1294,8 @@ class TestWhileInterrupted(SyncTestCase):
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text.replace(
                 f'backend = "{mine}"', f'backend = "{other}"', 1))
-        self.sync_fails(message=f'The interrupted sync ran with the {other} backend. Run "git p4son --backend '
-                        f'{other} sync" to finish it')
+        self.sync_fails(message=f'The interrupted sync ran with the {other} backend. Run '
+                        f'"{self.p4son_command} --backend {other} sync" to finish it')
         left = self.sync_progress_file()
         assert left is not None
         self.assertEqual(
@@ -1534,7 +1534,7 @@ class TestSyncAbort(SyncTestCase):
         self.p4.interrupt_sync('@102', after=1)
         self.interrupted_sync('102')
         self.sync_fails(
-            '--abort', message='no synced changelist to go back to.*"git p4son sync"')
+            '--abort', message=f'no synced changelist to go back to.*"{self.p4son_command} sync"')
         self.assertIsNotNone(self.sync_progress_file())
 
     def test_an_abort_without_an_interrupted_sync_refuses(self):

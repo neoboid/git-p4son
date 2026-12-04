@@ -418,8 +418,8 @@ class TestNewPerCommit(PerCommitTestCase):
     def test_review_runs_the_same_steps(self):
         out = self.run_command(
             new_command, ['review', 'my-feature', '-m', 'Feature', '-b', 'main'])
-        self.assertIn('Ran 2 steps, git p4son new my-feature --review, then git p4son update my-feature --shelve\n',
-                      out)
+        self.assertIn(f'Ran 2 steps, {self.p4son_command} new my-feature --review, then {self.p4son_command} update '
+                      'my-feature --shelve\n', out)
         self.assertEqual(len(self.shelves()), 2)
 
     def test_dry_run_prints_the_steps(self):
@@ -427,10 +427,10 @@ class TestNewPerCommit(PerCommitTestCase):
         self.assertRegex(
             out, r'# Resolving base name from main\n(>  .*\n)*\[ok\] main\n')
         self.assertIn('# Changelist description\nLine one\nLine two\n'
-                      '[ok] For step 1, git p4son new my-feature --review\n', out)
+                      f'[ok] For step 1, {self.p4son_command} new my-feature --review\n', out)
         self.assertRegex(out, r'Step 1 of 2: \w+ Change a\nStep 2 of 2: \w+ Replace b with c\n'
-                         r'\[ok\] Would run 2 steps, git p4son new my-feature --review, then git p4son update '
-                         r'my-feature --shelve\n')
+                         rf'\[ok\] Would run 2 steps, {self.p4son_command} new my-feature --review, then '
+                         rf'{self.p4son_command} update my-feature --shelve\n')
         self.assertEqual(self.p4.pending, {})
 
     def test_no_commits(self):
@@ -452,7 +452,7 @@ class TestNewPerCommit(PerCommitTestCase):
                     side_effect=CommandError('p4 said no'))
         self.new_fails(message=r'Step 2 of 2 failed at \w+ Replace b with c: p4 said no\n'
                                r'CL 101 exists. After fixing the problem, resume with: '
-                               r'git p4son update my-feature --shelve --per-commit$')
+                               rf'{self.p4son_command} update my-feature --shelve --per-commit$')
         self.assert_at('feature', self.feature_head)
 
     def test_failure_before_the_changelist_exists_has_no_rerun_hint(self):

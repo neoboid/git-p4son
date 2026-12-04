@@ -1,0 +1,222 @@
+"""Scenarios for the edge cases of resuming or giving up an interrupted sync."""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from integration.harness import Run, Workspace
+
+
+def _output(done: Run) -> str:
+    return done.stdout + done.stderr
+
+
+def _writable(file: Path) -> bool:
+    return os.access(file, os.W_OK)
+
+
+def _start_at_the_newest(workspace: Workspace) -> int:
+    """Start the workspace at the seed's newest changelist, so a sync to one submitted since syncs its files only."""
+    newest = max(workspace.changes.values())
+    workspace.start_at(newest)
+    return newest
+
+
+def _interrupt_after_first(workspace: Workspace, change: int) -> None:
+    """Sync change, interrupted once p4 has synced the first of its files."""
+    workspace.interrupt_next_p4_sync(after=1)
+    assert workspace.p4son('sync', str(change), check=False).returncode != 0
+
+
+def test_an_add_removed_while_interrupted_is_synced_again(workspace: Workspace) -> None:
+    _start_at_the_newest(workspace)
+    adds = workspace.upstream.submit('adds', 'Add three sources', write={
+        f'proj/src/{name}.c': f'int {name}() {{ return 0; }}\n' for name in ('d', 'e', 'f')})
+    _interrupt_after_first(workspace, adds)
+    assert (workspace.dir / 'src/d.c').exists()
+
+    workspace.git('clean', '-fdq', '--', 'src')
+    assert not (workspace.dir / 'src/d.c').exists()
+
+    workspace.p4son('sync')
+
+    assert workspace.files() == workspace.depot_files(adds)
+    assert workspace.last_synced() == adds
+    assert workspace.p4(
+        'diff', '-se', str(workspace.dir / 'src' / '...')).stdout == ''
+    workspace.assert_clean()
+
+
+@pytest.mark.backends('jj')
+def test_adds_left_behind_by_a_jj_new_on_the_recorded_tip_are_synced_again(workspace: Workspace) -> None:
+    _start_at_the_newest(workspace)
+    adds = workspace.upstream.submit('adds', 'Add three sources', write={
+        f'proj/src/{name}.c': f'int {name}() {{ return 0; }}\n' for name in ('d', 'e', 'f')})
+    _interrupt_after_first(workspace, adds)
+
+    workspace.jj('new', 'main')
+    assert not (workspace.dir / 'src/d.c').exists()
+
+    workspace.p4son('sync')
+
+    assert workspace.files() == workspace.depot_files(adds)
+    assert workspace.last_synced() == adds
+    workspace.assert_clean()
+
+
+def test_a_file_made_writable_before_p4_reached_it_resumes_in_one_run(workspace: Workspace) -> None:
+    _start_at_the_newest(workspace)
+    change = workspace.upstream.submit('edit_main', 'Add a and edit main', write={
+        'proj/src/a.c': 'int a() { return 0; }\n',
+        'proj/src/main.c': 'int main() { return a(); }\n',
+    })
+    _interrupt_after_first(workspace, change)
+    assert workspace.have()[
+        '//depot/proj/src/main.c'] == 2, 'the resume has main.c left to update'
+    (workspace.dir / 'src/main.c').chmod(0o644)
+
+    workspace.p4son('sync')
+
+    assert workspace.files() == workspace.depot_files(change)
+    assert workspace.last_synced() == change
+    assert not _writable(workspace.dir / 'src/main.c')
+    workspace.assert_clean()
+
+
+def _tool_over_a_writable_ignored_file(workspace: Workspace) -> tuple[Path, int]:
+    """Write Tools/Tool.dll, git-ignored and writable, then submit a changelist upstream that adds it as a +w file,
+    after Config/Added.ini; the local file and the changelist."""
+    _start_at_the_newest(workspace)
+    tool = workspace.dir / 'Tools/Tool.dll'
+    tool.parent.mkdir()
+    tool.write_bytes(b'built here')
+    change = workspace.upstream.submit('tool', 'Add a setting and a tool', write={
+        'proj/Config/Added.ini': '[Added]\n',
+        'proj/Tools/Tool.dll': b'\0built upstream\0',
+    })
+    assert workspace.types(
+        '//depot/proj/Tools/...')['//depot/proj/Tools/Tool.dll'] == 'binary+w'
+    return tool, change
+
+
+def _assert_tool_kept(workspace: Workspace, tool: Path, change: int, done: Run) -> None:
+    assert tool.read_bytes() == b'built here'
+    assert 'Files not synced (git-ignored and writable)' in done.stdout
+    assert 'Tools/Tool.dll' in done.stdout.splitlines()
+    assert workspace.files() == workspace.depot_files(
+        change) | {'Tools/Tool.dll': b'built here'}
+    assert workspace.last_synced() == change
+    workspace.assert_clean()
+
+
+def test_a_w_add_over_a_writable_ignored_file_is_kept_and_listed_as_not_synced(workspace: Workspace) -> None:
+    tool, change = _tool_over_a_writable_ignored_file(workspace)
+
+    synced = workspace.p4son('sync', str(change))
+
+    _assert_tool_kept(workspace, tool, change, synced)
+
+
+def test_a_resume_keeps_a_writable_ignored_file_where_p4_adds_a_w_file(workspace: Workspace) -> None:
+    tool, change = _tool_over_a_writable_ignored_file(workspace)
+    _interrupt_after_first(workspace, change)
+    assert '//depot/proj/Tools/Tool.dll' not in workspace.have(), 'the resume has Tool.dll left to add'
+
+    resumed = workspace.p4son('sync')
+
+    _assert_tool_kept(workspace, tool, change, resumed)
+
+
+_REFUSALS = {'folder': 'The folders above were made while the sync was interrupted',
+             'symlink': 'The files above are symlinks made or changed while the sync was interrupted'}
+
+
+@pytest.mark.parametrize('kind', ['folder', 'symlink'])
+@pytest.mark.parametrize('command', [('sync',), ('sync', '--abort')])
+def test_a_folder_or_symlink_where_p4_adds_a_file_is_refused_by_name(
+        workspace: Workspace, kind: str, command: tuple[str, ...]) -> None:
+    _start_at_the_newest(workspace)
+    adds = workspace.upstream.submit('adds', 'Add three sources', write={
+        f'proj/src/{name}.c': f'int {name}() {{ return 0; }}\n' for name in ('d', 'e', 'f')})
+    _interrupt_after_first(workspace, adds)
+    in_the_way = workspace.dir / 'src/e.c'
+    if kind == 'folder':
+        in_the_way.mkdir()
+        (in_the_way / 'inside.txt').write_text('mine\n', encoding='utf-8')
+    else:
+        in_the_way.symlink_to('nowhere')
+    progress = workspace.dir / '.git-p4son' / 'sync-progress.toml'
+
+    refused = workspace.p4son(*command, check=False)
+
+    assert refused.returncode != 0
+    assert _REFUSALS[kind] in _output(refused)
+    assert 'src/e.c' in _output(refused).splitlines()
+    assert progress.exists()
+    if kind == 'folder':
+        assert (in_the_way / 'inside.txt').read_text(encoding='utf-8') == 'mine\n'
+    else:
+        assert os.readlink(in_the_way) == 'nowhere'
+
+
+def _give_up_after_writable(workspace: Workspace, path: str) -> tuple[dict[str, bytes], dict[str, int], int, Run]:
+    """Interrupt a sync once p4 has synced path, its pass's first file, make path writable, then give the sync up; the
+    files and have-list before, the changelist started at, and the abort's run."""
+    newest = _start_at_the_newest(workspace)
+    before, have = workspace.depot_files(newest), workspace.have()
+    change = workspace.upstream.submit('pass', 'A pass to give up', write={
+        f'proj/{path}': 'synced first\n', 'proj/src/main.c': 'int main() { return 4; }\n',
+        'proj/src/z.c': 'int z() { return 0; }\n'})
+    _interrupt_after_first(workspace, change)
+    assert workspace.have().get(f'//depot/proj/{path}') == have.get(f'//depot/proj/{path}', 0) + 1, \
+        f'p4 synced {path} before the interruption'
+    (workspace.dir / path).chmod(0o644)
+    return before, have, newest, workspace.p4son('sync', '--abort')
+
+
+@pytest.mark.parametrize('path', ['src/a0.c', 'src/main.c'])
+def test_an_abort_replaces_a_synced_file_made_writable_since(workspace: Workspace, path: str) -> None:
+    before, have, newest, _ = _give_up_after_writable(workspace, path)
+
+    assert workspace.files() == before
+    assert workspace.have() == have
+    assert workspace.last_synced() == newest
+    workspace.assert_clean()
+
+
+def test_an_abort_keeps_a_git_ignored_add_made_writable_since(workspace: Workspace) -> None:
+    before, have, newest, aborted = _give_up_after_writable(
+        workspace, 'Logs/x.log')
+
+    assert 'Files not synced (git-ignored and writable)' in aborted.stdout
+    assert 'Logs/x.log' in aborted.stdout
+    assert workspace.files() == before | {'Logs/x.log': b'synced first\n'}
+    assert workspace.have() == have | {'//depot/proj/Logs/x.log': 1}
+    assert workspace.last_synced() == newest
+    workspace.assert_clean()
+
+
+def test_a_resume_through_a_later_pass_reports_no_change_for_a_synced_file_made_writable(
+        workspace: Workspace) -> None:
+    _start_at_the_newest(workspace)
+    first = workspace.upstream.submit('first', 'Add a0 and z', write={
+        'proj/src/a0.c': 'int a0() { return 1; }\n', 'proj/src/z.c': 'int z() { return 0; }\n'})
+    second = workspace.upstream.submit('second', 'Change a0', write={
+        'proj/src/a0.c': 'int a0() { return 2; }\n'})
+    workspace.interrupt_next_p4_sync(after=1)
+    assert workspace.p4son('sync', str(first), str(
+        second), check=False).returncode != 0
+    have = workspace.have()
+    assert have.get(
+        '//depot/proj/src/a0.c') == 1, 'p4 synced a0.c before the interruption'
+    assert '//depot/proj/src/z.c' not in have, "the interruption came in the first changelist's pass"
+    (workspace.dir / 'src/a0.c').chmod(0o644)
+
+    resumed = workspace.p4son('sync')
+
+    assert 'local changes, will merge after sync' not in resumed.stdout
+    assert 'deleted locally' not in _output(resumed)
+    assert workspace.files() == workspace.depot_files(second)
+    assert workspace.sync_commits()[:2] == [second, first]
+    workspace.assert_clean()

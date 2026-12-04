@@ -29,14 +29,15 @@ pytest option, such as `--require`, in `tests/conftest.py`.
 
 - **`sync_passes.py`** - A sync's passes and its end, which `sync`, its resume and `cherry-pick` share. `sync_on_branch`
   runs a sync on the sync branch, given an `OnSyncBranch` (the parsers add its options with `_add_sync_branch_args`):
-  `sync_preflight` refuses to start while a blocking process runs (unless `--ignore-blocking-processes`), or while
-  either workspace is dirty, the Perforce one judged by the sync branch's files; then the checkout, the pre-sync hooks,
-  the run, and `finish_on_branch`, which runs the post-sync hooks, where a Ctrl-C or an error stops the hooks and not
-  the return (`_run_post_sync_hooks`), with exit code 1, and passes the sync branch's `SyncState` to `finish_sync` as
-  text. `finish_sync` returns to where sync started, unless changes are left in the work tree, as merged-back local
-  changes; after a failure partway, sync stays on the sync branch, and says to run `git p4son sync` to finish or
-  `--abort` to give up (`fail_sync`, resumable while the sync progress exists). `run_sync_passes` syncs a list of
-  catch-up `SyncPass`es (`catch_up_passes`) folded into the first target's commit, then commits each target, through
+  `sync_preflight`, the checks that need no Perforce server, refuses to start while a blocking process runs (unless
+  `--ignore-blocking-processes`) or while the workspace is dirty, and `check_p4_workspace_clean` while the Perforce
+  workspace has opened files the sync branch tracks; then the checkout, the pre-sync hooks, the run, and
+  `finish_on_branch`, which runs the post-sync hooks, where a Ctrl-C or an error stops the hooks and not the return
+  (`_run_post_sync_hooks`), with exit code 1, and passes the sync branch's `SyncState` to `finish_sync` as text.
+  `finish_sync` returns to where sync started, unless changes are left in the work tree, as merged-back local changes;
+  after a failure partway, sync stays on the sync branch, and says to run `git p4son sync` to finish or `--abort` to
+  give up (`fail_sync`, resumable while the sync progress exists). `run_sync_passes` syncs a list of catch-up
+  `SyncPass`es (`catch_up_passes`) folded into the first target's commit, then commits each target, through
   `run_passes`; a pass's `revision` is `@N`, or `@=N` with `exact`, which also picks the cherry-pick subject. `end_sync`
   then merges the local changes back once (`sync_merge.py`). `sync_settings` gives the depot root, the line endings and
   the clobber option, and `find_sync_state` the sync branch's `SyncState`. `sync` alone passes `record_progress` to

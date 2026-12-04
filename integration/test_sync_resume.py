@@ -220,3 +220,33 @@ def test_a_resume_through_a_later_pass_reports_no_change_for_a_synced_file_made_
     assert workspace.files() == workspace.depot_files(second)
     assert workspace.sync_commits()[:2] == [second, first]
     workspace.assert_clean()
+
+
+def test_an_edit_during_an_interrupted_abort_comes_back_as_only_the_edit(workspace: Workspace) -> None:
+    _start_at_the_newest(workspace)
+    base = workspace.upstream.submit(
+        'base', 'Add z', write={'proj/src/z.c': 'top\n1\n2\n3\nbottom\n'})
+    workspace.p4son('sync', str(base))
+    before, have = workspace.depot_files(base), workspace.have()
+    given_up = workspace.upstream.submit('given_up', 'Add a and b, and change z', write={
+        'proj/src/a.c': 'a\n', 'proj/src/b.c': 'b\n', 'proj/src/z.c': 'top\n1\n2\n3\nbottom, given up\n'})
+    workspace.interrupt_next_p4_sync(after=3)
+    assert workspace.p4son('sync', str(given_up), check=False).returncode != 0
+    assert workspace.have()[
+        '//depot/proj/src/z.c'] == 2, 'p4 synced every file of the pass before the interruption'
+    workspace.interrupt_next_p4_sync(after=1)
+    assert workspace.p4son('sync', '--abort', check=False).returncode != 0
+    assert workspace.have()[
+        '//depot/proj/src/z.c'] == 2, 'the interrupted abort had still to take z.c back'
+    z = workspace.dir / 'src/z.c'
+    z.chmod(0o644)
+    z.write_text('top, mine\n1\n2\n3\nbottom, given up\n', encoding='utf-8')
+
+    finished = workspace.p4son('sync')
+
+    assert f'Finishing the interrupted abort: back to CL {base}' in finished.stdout
+    assert workspace.files() == before | {
+        'src/z.c': b'top, mine\n1\n2\n3\nbottom\n'}
+    assert workspace.have() == have
+    assert workspace.last_synced() == base
+    assert workspace.changed() == ['src/z.c']

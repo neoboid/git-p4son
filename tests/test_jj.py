@@ -445,6 +445,47 @@ class TestIgnoredCheck(JjRepoTestCase):
 
 
 class TestWorkspace(JjRepoTestCase):
+    def git_not_imported(self):
+        """The names check_git_imported lists and its error, from a workspace opened without a snapshot; None if it
+        passes."""
+        with self.operation(snapshot=False) as workspace, captured_output() as out:
+            try:
+                workspace.check_git_imported()
+            except CommandError as error:
+                return [line.strip() for line in out.getvalue().splitlines() if line.startswith('  ')], str(error)
+        return None
+
+    def test_check_git_imported_passes_what_jj_has_imported(self):
+        self.git('branch', 'side', 'main')
+        self.jj('status')
+        self.assertIsNone(self.git_not_imported())
+
+    def test_check_git_imported_refuses_a_head_git_moved(self):
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@t',
+                 'commit', '-q', '--allow-empty', '-m', 'made with git')
+        listed, error = self.git_not_imported()
+        self.assertEqual(listed, ['HEAD'])
+        self.assertIn(
+            'jj has not imported the git changes above, and a dry run does not', error)
+
+    def test_check_git_imported_refuses_branches_git_made_moved_or_deleted(self):
+        self.git('branch', 'side', 'main')
+        self.git('branch', '-f', 'main', 'feat')
+        self.git('branch', '-D', 'feat')
+        listed, _ = self.git_not_imported()
+        self.assertEqual(listed, ['feat', 'main', 'side'])
+
+    def test_check_git_imported_passes_a_branch_a_tag_shares_its_name_with(self):
+        self.git('tag', 'main', 'main')
+        self.jj('status')
+        self.assertIsNone(self.git_not_imported())
+
+    def test_check_git_imported_passes_a_working_change_on_the_root(self):
+        self.jj('new', 'root()')
+        self.write_file('r.txt', 'r\n')
+        self.jj('status')
+        self.assertIsNone(self.git_not_imported())
+
     def test_without_a_snapshot_check_clean_refuses_the_files_jj_has_not_snapshotted(self):
         self.write_file('b.txt', 'b2\n')
         self.write_file('c.txt', 'c\n')

@@ -10,8 +10,8 @@ from .log import log
 from .perforce import describe_changelist
 from .sync_progress import check_no_interrupted_sync
 from .sync_passes import (
-    OnSyncBranch, SyncPass, SyncSettings, catch_up_passes, find_sync_state, run_sync_passes, sync_on_branch,
-    sync_settings,
+    OnSyncBranch, SyncPass, SyncSettings, catch_up_passes, check_p4_workspace_clean, find_sync_state,
+    run_sync_passes, sync_on_branch, sync_preflight, sync_settings,
 )
 
 
@@ -80,7 +80,11 @@ def cherry_pick_command(args: argparse.Namespace) -> int:
     check_hooks(args.workspace_dir)
     backend = args.backend
     sync_revision = backend.prepare_sync(None)
+    # Before the first p4 command, as sync.
+    sync_preflight(args.workspace_dir, args.ignore_blocking_processes, backend)
     plan = _plan_cherry_pick(args, sync_revision)
+    check_p4_workspace_clean(plan.settings.depot_root,
+                             args.workspace_dir, sync_revision)
 
     log.heading('Cherry-pick sequence')
     log.success(' '.join(str(target.changelist) for target in plan.targets))
@@ -92,5 +96,5 @@ def cherry_pick_command(args: argparse.Namespace) -> int:
                         plan.settings, args.workspace_dir, backend)
         return plan.after
 
-    return sync_on_branch(OnSyncBranch.from_args(args, sync_revision),
+    return sync_on_branch(OnSyncBranch.from_args(args),
                           plan.settings.depot_root, plan.after.last_synced, run)

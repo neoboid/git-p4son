@@ -12,8 +12,8 @@ from .sync_targets import default_sync_target, resolve_sync_target
 from .sync_split_users import canonical_split_users, get_split_users, resolve_split_users
 from .perforce import get_latest_changelist, get_latest_changes, get_user_changes
 from .sync_passes import (
-    catch_up_passes, find_sync_state, LAST_SYNCED_LABEL, OnSyncBranch, run_sync_passes, sync_on_branch,
-    sync_settings, SyncPass, SyncSettings,
+    catch_up_passes, check_p4_workspace_clean, find_sync_state, LAST_SYNCED_LABEL, OnSyncBranch, run_sync_passes,
+    sync_on_branch, sync_preflight, sync_settings, SyncPass, SyncSettings,
 )
 from .sync_resume import resume_interrupted_sync
 
@@ -257,9 +257,13 @@ def sync_command(args: argparse.Namespace) -> int:
         args.allow_backwards = True
     backend = args.backend
     sync_revision = backend.prepare_sync(args.branch)
+    # Before the first p4 command, so a workspace it refuses anyway costs no server round, nor a login.
+    sync_preflight(workspace_dir, args.ignore_blocking_processes, backend)
     plan = _plan_sync(args, sync_revision)
     if plan is None:
         return 0
+    check_p4_workspace_clean(plan.settings.depot_root,
+                             workspace_dir, sync_revision)
 
     if args.dry_run:
         _add_split_targets(plan, workspace_dir)
@@ -279,5 +283,5 @@ def sync_command(args: argparse.Namespace) -> int:
                         workspace_dir, backend, record_progress=True)
         return SyncState(plan.targets[-1][0]) if plan.targets else plan.state
 
-    return sync_on_branch(OnSyncBranch.from_args(args, sync_revision),
+    return sync_on_branch(OnSyncBranch.from_args(args),
                           plan.settings.depot_root, plan.last_synced, run, split)

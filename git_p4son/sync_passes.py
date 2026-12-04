@@ -341,14 +341,11 @@ class OnSyncBranch:
     """Where and how sync and cherry-pick run on the sync branch."""
     workspace_dir: str
     backend: Backend
-    sync_revision: str
-    ignore_blocking_processes: bool
     rebase: bool
 
     @classmethod
-    def from_args(cls, args: argparse.Namespace, sync_revision: str) -> 'OnSyncBranch':
-        return cls(args.workspace_dir, args.backend, sync_revision,
-                   args.ignore_blocking_processes, not args.no_rebase)
+    def from_args(cls, args: argparse.Namespace) -> 'OnSyncBranch':
+        return cls(args.workspace_dir, args.backend, not args.no_rebase)
 
 
 def _run_post_sync_hooks(synced: int | None, last_synced: int | None, depot_root: str, workspace_dir: str,
@@ -391,14 +388,12 @@ def finish_on_branch(on: OnSyncBranch, depot_root: str, last_synced: int | None,
 
 def sync_on_branch(on: OnSyncBranch, depot_root: str, last_synced: int | None, run: Callable[[], SyncState],
                    before_run: Callable[[], None] | None = None) -> int:
-    """Check out the sync branch after the preflight, run the pre-sync hooks and before_run, then run, run the
-    post-sync hooks with the state run gives, and return; the command's exit code.
+    """Check out the sync branch, once the caller ran the preflight and the p4 opened check, run the pre-sync hooks and
+    before_run, then run, run the post-sync hooks with the state run gives, and return; the command's exit code.
 
     last_synced, the last synced changelist, is for the hooks. A Ctrl-C or an error in the post-sync hooks stops
     them, not the return, as the sync has finished by then, and gives exit code 1."""
     backend = on.backend
-    sync_preflight(on.workspace_dir, on.ignore_blocking_processes, backend)
-    check_p4_workspace_clean(depot_root, on.workspace_dir, on.sync_revision)
     backend.start_sync()
     try:
         run_pre_sync_hooks(last_synced, depot_root,

@@ -597,4 +597,4 @@ def resume_interrupted_sync(args: argparse.Namespace, progress: SyncProgress) ->
             _log_unwound(progress.unwound)
         return find_sync_state(workspace_dir, 'HEAD')
 
-    return finish_on_branch(OnSyncBranch.from_args(args, sync_revision), depot_root, last_synced, run)
+    return finish_on_branch(OnSyncBranch.from_args(args), depot_root, last_synced, run)

@@ -27,11 +27,12 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   commit of its own; `_split_targets` finds their CLs per user, then checks them all against the depot root in one
   batched `-m2` query. `-u` adds users for one run and `--no-split` ignores the configured ones.
 
-- **`sync_passes.py`** - A sync's passes and its end, which `sync`, its resume and `cherry-pick` share. `sync_on_branch`
-  runs a sync on the sync branch, given an `OnSyncBranch` (the parsers add its options with `_add_sync_branch_args`):
-  `sync_preflight`, the checks that need no Perforce server, refuses to start while a blocking process runs (unless
-  `--ignore-blocking-processes`) or while the workspace is dirty, and `check_p4_workspace_clean` while the Perforce
-  workspace has opened files the sync branch tracks; then the checkout, the pre-sync hooks, the run, and
+- **`sync_passes.py`** - A sync's passes and its end, which `sync`, its resume and `cherry-pick` share. `sync` and
+  `cherry-pick`, dry runs included, run `sync_preflight`, the checks that need no Perforce server, before their first p4
+  command: it refuses to start while a blocking process runs (unless `--ignore-blocking-processes`) or while the
+  workspace is dirty. Once they have planned, `check_p4_workspace_clean` refuses while the Perforce workspace has opened
+  files the sync branch tracks. `sync_on_branch` then runs the sync on the sync branch, given an `OnSyncBranch` (the
+  parsers add its options with `_add_sync_branch_args`): the checkout, the pre-sync hooks, the run, and
   `finish_on_branch`, which runs the post-sync hooks, where a Ctrl-C or an error stops the hooks and not the return
   (`_run_post_sync_hooks`), with exit code 1, and passes the sync branch's `SyncState` to `finish_sync` as text.
   `finish_sync` returns to where sync started, unless changes are left in the work tree, as merged-back local changes;

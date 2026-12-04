@@ -36,8 +36,8 @@ Run commands from anywhere inside the workspace as `git p4son <command>`. Use `-
   file, outside the workspace.
 - **Preview first.** `sync`, `cherry-pick`, `new`, `update`, `review` and `alias clean` take `-n/--dry-run`, which
   prints what would happen without touching Perforce, git or jj. With jj, a dry run of `new`, `update`, `review`,
-  `sync` or `cherry-pick` refuses files jj hasn't snapshotted yet: run `jj status` first, then track or ignore any file
-  it leaves out.
+  `sync` or `cherry-pick` refuses files jj hasn't snapshotted yet, and git changes jj hasn't imported, such as after
+  `git commit`: run `jj status` first, then track or ignore any file it leaves out.
 - **Avoid `init`.** It prompts for answers, and setup is the user's job. Never use `alias delete --all`, which
   deletes every alias without asking, unless the user asks for it.
 

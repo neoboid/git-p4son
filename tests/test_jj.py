@@ -764,6 +764,22 @@ class TestJjDryRun(JjP4RepoTestCase):
                 self.assertIn('new.txt', out)
                 self.assertEqual(self.jj_state(), before)
 
+    def test_a_dry_run_refuses_git_changes_jj_has_not_imported(self):
+        self.p4son('new', '-b', 'main')
+        self.git('branch', 'side', 'main')
+        for command in [('new', 'other', '--force', '-b', 'main'), ('update', 'feat'),
+                        ('review', 'other', '--force', '-b', 'main'), ('sync',), ('cherry-pick', '102')]:
+            with self.subTest(command=command):
+                before = self.jj_state()
+                self.p4son_fails(*command, '--dry-run',
+                                 message='jj has not imported the git changes above, and a dry run does not')
+                self.assertEqual(self.jj_state(), before)
+
+    def test_a_command_that_never_snapshots_reads_jj_as_it_is(self):
+        self.p4son('new', '-b', 'main')
+        self.git('branch', 'side', 'main')
+        self.assertIn('feat -> CL 101', self.p4son('alias', 'list'))
+
 
 class TestJjAliasInChain(JjP4RepoTestCase):
     """The branch keyword on a tip whose own change no alias records, but one further down the chain does."""

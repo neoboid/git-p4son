@@ -724,9 +724,10 @@ def _run_command(args: argparse.Namespace) -> int:
     log.success(args.workspace_dir)
 
     dry_run = getattr(args, 'dry_run', False)
+    snapshots = getattr(args, 'snapshot', True)
     # A jj snapshot rewrites the working change and adds an operation, which a dry run promises not to do.
-    snapshot = getattr(args, 'snapshot', True) and not dry_run
-    with open_backend(args.workspace_dir, args.backend_choice, snapshot=snapshot) as backend:
+    with open_backend(args.workspace_dir, args.backend_choice, snapshot=snapshots and not dry_run,
+                      dry_run=snapshots and dry_run) as backend:
         args.backend = backend
         exit_code = _run_in_workspace(args)
     if exit_code == 0 and dry_run:

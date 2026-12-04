@@ -2,33 +2,14 @@
 
 ## Unreleased
 
-- An interrupted sync can be finished: a sync stopped partway, by a Ctrl-C, a file p4 couldn't replace, a crash or a
-  kill, keeps its progress in `.git-p4son/sync-progress.toml`, and a plain `git p4son sync` resumes it, syncing the
-  changelists left and merging the local changes back as an uninterrupted sync would. See "Resuming an interrupted
-  sync" in the README:
-  - Changes made in the workspace since the interruption are saved aside under `refs/git-p4son/intersync-changes`,
-    the files put back, and the changes merged back at the end, after the local changes
-  - Files put back by a `git reset --hard`, and the `tmp.*` files and half-written adds a killed p4 leaves, are put
-    right first
-  - Commits made on the sync branch since are taken off it, kept under `refs/git-p4son/intersync-commits`, and come
-    back as uncommitted changes, each named with `git commit -c <sha>`, or `jj show <commit>` with jj
-  - The resume refuses the options that change the sync's plan, such as a changelist, and a sync branch that isn't
-    where the sync left it, naming the way back. The pre-sync hooks run again
-  - `new`, `update`, `review` and `cherry-pick` refuse while a sync is interrupted
-- `git p4son sync --abort` gives up an interrupted sync instead: the commits it made stay, the files go back to the
-  last committed changelist, and the local changes are merged back. It also removes stale sync progress
-- Every command line `sync`, `cherry-pick`, `update`, `review-tool` and `init` log sits under the heading of the step
-  that runs it, where some landed after the step before's `[ok]`. Steps of their own now find the sync branch and the
-  files committed outside syncs, drop a resume's snapshot changes, and check the base for a catch-up, among others
-- No step prints after its last `[ok]` or `[warn]` any more. A file list comes before the count that sums it up, the
-  "Manually review changes" hint and a return's "is now at ... Run git rebase" note end their step as a `[warn]`,
-  "Skipping CL N (already synced)" and "Not splitting out changelists" are `[warn]` lines, and a dry run ends with
-  `[ok] Dry run, nothing changed`
-- The messages of a sync that fails partway name `git p4son sync` to finish it and `git p4son sync --abort` to give
-  it up, where they said to return once it was sorted out, and a file p4 couldn't replace to commit or restore the
-  synced files
-- The `jj p4son` completion scripts complete after any jj alias that runs git-p4son, whatever it is named, asking jj
-  for its definition. `GIT_P4SON_JJ_ALIAS` is no longer read
+## 0.15.0
+
+- An interrupted sync is now resumed on the next `git p4son sync`, or given up with `git p4son sync --abort`. It
+  covers a sync stopped partway by a Ctrl-C, a file p4 couldn't replace, a crash or a kill, and changes and commits
+  made while it was interrupted come back at the end. See "Resuming an interrupted sync" in the README
+- `new`, `update`, `review` and `cherry-pick` refuse while a sync is interrupted
+- Every command line sits under its step's heading, and nothing prints after a step's last `[ok]` or `[warn]`
+- The `jj p4son` completion works after any jj alias that runs git-p4son. `GIT_P4SON_JJ_ALIAS` is no longer read
 
 ## 0.14.0
 

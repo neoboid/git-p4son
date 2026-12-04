@@ -209,6 +209,21 @@ class TestCherryPickRefused(CherryPickTestCase):
             create_parser().parse_args(
                 ['cherry-pick', '102', '--allow-backwards'])
 
+    def test_a_dirty_workspace_is_refused_before_any_p4_command(self):
+        self.write_file('stray.txt', 'x')
+        self.p4.calls.clear()
+        self.cherry_pick_fails('102', message='not clean')
+        self.assertEqual(self.p4.calls, [])
+
+    def test_a_dry_run_refuses_a_dirty_workspace(self):
+        self.write_file('stray.txt', 'x')
+        self.cherry_pick_fails('102', '--dry-run', message='not clean')
+
+    def test_a_dry_run_refuses_tracked_files_opened_in_perforce(self):
+        self.p4.opened = {'a.txt': ('default', 'edit')}
+        self.cherry_pick_fails(
+            '102', '--dry-run', message='p4-opened files tracked by git')
+
     def test_nothing_changes_when_refused(self):
         self.cherry_pick_fails('99', message='Cannot cherry-pick')
         self.assertEqual(self.p4.synced(), [])

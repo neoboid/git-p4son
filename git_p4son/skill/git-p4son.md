@@ -30,12 +30,14 @@ Run commands from anywhere inside the workspace as `git p4son <command>`. Use `-
   hand when needed (see "Binary assets in a review").
 - **Never submit.** git-p4son has no submit command on purpose: submitting is left to the user, usually in P4V.
 - **Keep the workspace clean.** `sync`, `cherry-pick`, `new`, `update` and `review` refuse to run with uncommitted
-  changes, untracked files included (`update` doesn't check with `--no-edit`). `review` and the other
-  `--per-commit` runs check even on a dry run; `sync --dry-run` does not, so a clean dry run doesn't mean the sync will
-  start. Commit or stash first, and keep scratch files, like a description file, outside the workspace.
+  changes, untracked files included (`update` doesn't check with `--no-edit`). They check even on a dry run, and
+  `sync` and `cherry-pick` dry runs also check for blocking processes and git-tracked files opened in Perforce, so a
+  clean `sync --dry-run` means the sync will start. Commit or stash first, and keep scratch files, like a description
+  file, outside the workspace.
 - **Preview first.** `sync`, `cherry-pick`, `new`, `update`, `review` and `alias clean` take `-n/--dry-run`, which
-  prints what would happen without touching Perforce, git or jj. With jj, a dry run of `new`, `update` or `review`
-  refuses files jj hasn't snapshotted yet: run `jj status` first, then track or ignore any file it leaves out.
+  prints what would happen without touching Perforce, git or jj. With jj, a dry run of `new`, `update`, `review`,
+  `sync` or `cherry-pick` refuses files jj hasn't snapshotted yet: run `jj status` first, then track or ignore any file
+  it leaves out.
 - **Avoid `init`.** It prompts for answers, and setup is the user's job. Never use `alias delete --all`, which
   deletes every alias without asking, unless the user asks for it.
 

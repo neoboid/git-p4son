@@ -367,6 +367,20 @@ class TestSync(SyncTestCase):
         self.sync_fails(message='not clean')
         self.assertEqual(self.p4.synced(), [])
 
+    def test_a_dirty_workspace_is_refused_before_any_p4_command(self):
+        self.p4.submit(101, {'a.txt': 'a2\n'})
+        self.write_file('stray.txt', 'x')
+        self.p4.calls.clear()
+        self.sync_fails(message='not clean')
+        self.assertEqual(self.p4.calls, [])
+
+    def test_a_blocking_process_is_refused_before_any_p4_command(self):
+        self.p4.submit(101, {'a.txt': 'a2\n'})
+        self.p4.calls.clear()
+        with mock.patch('git_p4son.sync_passes.check_no_blocking_processes', side_effect=CommandError('blocked')):
+            self.sync_fails(message='blocked')
+        self.assertEqual(self.p4.calls, [])
+
     def test_tracked_files_opened_in_perforce_fail_the_sync(self):
         self.p4.submit(101, {'a.txt': 'a2\n'})
         self.p4.opened = {'a.txt': ('default', 'edit')}
@@ -1999,6 +2013,23 @@ class TestSyncDryRun(SyncTestCase):
     def test_invalid_arguments_still_fail(self):
         self.sync_fails('-n', '50', message='without --allow-backwards')
 
+    def test_a_dirty_workspace_is_refused_before_any_p4_command(self):
+        self.p4.submit(101, {'a.txt': 'a2\n'})
+        self.write_file('stray.txt', 'x')
+        self.p4.calls.clear()
+        self.sync_fails('-n', message='not clean|jj has not snapshotted')
+        self.assertEqual(self.p4.calls, [])
+
+    def test_a_blocking_process_is_refused(self):
+        self.p4.submit(101, {'a.txt': 'a2\n'})
+        with mock.patch('git_p4son.sync_passes.check_no_blocking_processes', side_effect=CommandError('blocked')):
+            self.sync_fails('-n', message='blocked')
+
+    def test_tracked_files_opened_in_perforce_are_refused(self):
+        self.p4.submit(101, {'a.txt': 'a2\n'})
+        self.p4.opened = {'a.txt': ('default', 'edit')}
+        self.sync_fails('-n', message='p4-opened files tracked by git')
+
 
 class TestSyncTargets(SyncTestCase):
     def setUp(self):
@@ -2205,7 +2236,8 @@ class TestP4WorkspaceClean(unittest.TestCase):
 
 _STRAY_FILE = 'jj makes a stray file part of the working change, which sync then rebases instead of refusing'
 TestSyncOnJj = on_jj(
-    TestSync, skip={'test_dirty_git_workspace_fails_before_syncing': _STRAY_FILE})
+    TestSync, skip={'test_dirty_git_workspace_fails_before_syncing': _STRAY_FILE,
+                    'test_a_dirty_workspace_is_refused_before_any_p4_command': _STRAY_FILE})
 TestSyncLocalChangesOnJj = on_jj(TestSyncLocalChanges)
 TestSyncProgressOnJj = on_jj(TestSyncProgress)
 TestSyncResumeOnJj = on_jj(TestSyncResume)
@@ -2214,7 +2246,9 @@ TestWhileInterruptedOnJj = on_jj(TestWhileInterrupted)
 TestSyncPutsRightOnJj = on_jj(TestSyncPutsRight)
 TestSyncIntersyncOnJj = on_jj(TestSyncIntersync)
 TestSyncHooksOnJj = on_jj(TestSyncHooks)
-TestSyncDryRunOnJj = on_jj(TestSyncDryRun)
+TestSyncDryRunOnJj = on_jj(TestSyncDryRun, skip={
+    'test_a_dirty_workspace_is_refused_before_any_p4_command':
+        "the command helpers open jj with a snapshot; test_jj's TestJjDryRun runs the dry run as run_command does"})
 TestSyncTargetsOnJj = on_jj(TestSyncTargets)
 TestSyncSplittingOnJj = on_jj(TestSyncSplitting)
 

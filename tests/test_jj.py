@@ -709,21 +709,12 @@ class TestJjDryRun(JjP4RepoTestCase):
                 self.p4son(*command, '--dry-run')
                 self.assertEqual(self.jj_state(), before)
 
-    def test_a_sync_dry_run_leaves_files_jj_has_not_snapshotted_alone(self):
-        self.p4.submit(101, {'b.txt': 'b2\n'})
-        for command in [('sync',), ('cherry-pick', '101')]:
-            with self.subTest(command=command):
-                self.edit(f'{command[0]}.txt', 'edited\n')
-                before = self.jj_state()
-                self.p4son(*command, '--dry-run')
-                self.assertEqual(self.jj_state(), before)
-
     def test_a_dry_run_refuses_files_jj_has_not_snapshotted(self):
         self.p4son('new', '-b', 'main')
         self.edit('c.txt', 'c2\n')
         self.edit('new.txt', 'n\n')
         for command in [('new', 'other', '--force', '-b', 'main'), ('update', 'feat'),
-                        ('review', 'other', '--force', '-b', 'main')]:
+                        ('review', 'other', '--force', '-b', 'main'), ('sync',), ('cherry-pick', '102')]:
             with self.subTest(command=command):
                 before = self.jj_state()
                 out = self.p4son_fails(*command, '--dry-run',

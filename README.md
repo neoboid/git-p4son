@@ -273,9 +273,10 @@ git p4son sync --abort [--dry-run] [--no-rebase] [--ignore-blocking-processes]
   onto the [sync bookmark](#syncing-a-bookmark)
 - `--allow-backwards`: Allow syncing to changelists older than the last synced one. `-f, --force` still works for
   now, with a warning
-- `-n, --dry-run`: Print the resolved sync sequence without syncing. The arguments are validated as for a
-  real sync, but nothing else runs, apart from the commands of the [sync targets](#sync-targets) it names: no
-  clean-workspace checks, no hooks, and no prompts. Ends with `Dry run, nothing changed`
+- `-n, --dry-run`: Print the resolved sync sequence without syncing. The arguments are validated and the
+  [blocking processes](#blocking-processes) and clean workspaces checked as for a real sync, so a dry run that passes
+  means the sync will start. Nothing else runs, apart from the commands of the [sync targets](#sync-targets) it names:
+  no hooks and no prompts. Ends with `Dry run, nothing changed`
 - `-u, --split-user NAME`: Also split out this user's changelists, on top of the configured
   [split users](#split-users). Repeat to give several users. Each name is checked against the Perforce server.
 - `--no-split`: Ignore the configured split users for this sync. Users given with `--split-user` are still split
@@ -313,8 +314,9 @@ pre-sync and post-sync hooks run on the sync branch. You stay on the sync branch
 A failing pre-sync hook, or anything else that stops `sync` before it syncs, returns you to where you started.
 
 `sync` requires clean git and Perforce workspaces: no uncommitted changes, untracked files included, and no
-git-tracked files opened in Perforce. It checks them after any [blocking processes](#blocking-processes) and before
-the [pre-sync hooks](#pre-sync-hook).
+git-tracked files opened in Perforce. It checks for [blocking processes](#blocking-processes) and uncommitted changes
+before it asks the Perforce server anything, so a workspace it would refuse costs no server round or login, and the
+Perforce workspace once it has planned the sync, before the [pre-sync hooks](#pre-sync-hook).
 
 #### Blocking processes
 
@@ -398,7 +400,7 @@ with `--allow-backwards` are never split. Without any split users, `sync` makes 
 
 Finding the split users' changelists takes one Perforce query per split user and one more, none of which scans every
 file in the range, so a large range stays within the server's `maxscanrows`. They run after the checks and the
-pre-sync hooks, so those fail first. `--dry-run` skips the checks and hooks but still shows the resulting sequence.
+pre-sync hooks, so those fail first. `--dry-run` skips the hooks but still shows the resulting sequence.
 
 #### Sync hooks
 
@@ -542,7 +544,7 @@ git p4son cherry-pick changelist [changelist ...] [--no-rebase] [--dry-run] [--i
 
 **Options:**
 - `--no-rebase`, `-n, --dry-run` and `--ignore-blocking-processes`: as for [`sync`](#sync-command). A dry run checks
-  the changelists and prints them.
+  the workspace and the changelists, and prints them.
 
 **Examples:**
 ```sh
@@ -1386,9 +1388,10 @@ With the jj backend in a jj workspace:
   Perforce. Before a Perforce revert overwrites a file, git-p4son saves the working file and puts it back
   afterwards, keeping its bytes, line endings and permissions instead of taking git's index version.
 - A dry run takes no snapshot, so it leaves the working change and `jj op log` as they were. A dry run of `new`,
-  `update` or `review` refuses files changed or added since jj's last snapshot, as it would preview a change without
-  them. Any jj command, such as `jj status`, snapshots them; track or ignore any new file it leaves out, such as one
-  over `snapshot.max-new-file-size`.
+  `update`, `review`, `sync` or `cherry-pick` refuses files changed or added since jj's last snapshot, as it would
+  preview a change without them, though the real run would snapshot them and go on. Any jj command, such as
+  `jj status`, snapshots them; track or ignore any new file it leaves out, such as one over
+  `snapshot.max-new-file-size`.
 - `init` holds jj's working-copy lock while it sets up the git repository. It also offers to colocate jj and to
   add the `jj p4son` alias, see [Init Command](#init-command).
 

@@ -21,6 +21,10 @@ _P4D_FLAGS = ('-L', 'log', '-J', 'off')
 # p4d's defaults before 2026.1, which let any user in without a password and show p4 info's serverRoot.
 _OPEN_CONFIGURABLES = ('security=0', 'dm.user.noautocreate=0', 'dm.user.setinitialpasswd=1',
                        'dm.user.resetpassword=0', 'dm.user.hideinvalid=0', 'dm.info.hide=0', 'run.users.authorize=0')
+# The deepest path jj writes below a workspace, \.jj\repo\op_store\operations\<128 hex digits>, and the longest path
+# jj can write on Windows, long paths enabled or not.
+_JJ_DEPTH = 158
+_WINDOWS_MAX_PATH = 259
 # The fields every client's spec sets beyond its name, owner, root and view: production's.
 CLIENT_FIELDS = {'Options': 'noallwrite noclobber nocompress unlocked nomodtime rmdir',
                  'SubmitOptions': 'leaveunchanged', 'LineEnd': 'local'}
@@ -74,6 +78,13 @@ def run(args: list[str], cwd: Path, env: dict[str, str], input: str | None = Non
     if check and done.returncode != 0:
         raise CommandFailed(str(done))
     return done
+
+
+def check_room_for_jj(ws: Path) -> None:
+    """Fail unless jj's paths below the workspace ws fit Windows' path limit, past which jj fails there."""
+    if WINDOWS and len(str(ws)) + _JJ_DEPTH > _WINDOWS_MAX_PATH:
+        raise RuntimeError(
+            f'{ws} is too deep for jj on Windows: run pytest with a shorter --basetemp')
 
 
 def base_env(home: Path, path_prefix: list[Path]) -> dict[str, str]:

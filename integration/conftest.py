@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from integration import seed as seed_history
-from integration.harness import USER, WINDOWS, Seed, Workspace, base_env
+from integration.harness import USER, WINDOWS, Seed, Workspace, base_env, check_room_for_jj
 
 REPO = Path(__file__).resolve().parent.parent
 BACKENDS = ('git', 'jj')
@@ -71,13 +71,17 @@ def seed(tmp_path_factory: pytest.TempPathFactory) -> Seed:
 
 
 @pytest.fixture(params=BACKENDS)
-def workspace(request: pytest.FixtureRequest, tmp_path: Path, seed: Seed, bin_dir: Path) -> Workspace:
+def workspace(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, seed: Seed,
+              bin_dir: Path) -> Workspace:
     """An empty workspace of the project on a copy of the seed, driven with the backend the parameter names."""
-    server = seed.server.copy(tmp_path / 'root')
-    ws = tmp_path / 'ws'
+    # A short name rather than tmp_path's, which holds the test's, to leave room for jj's paths on Windows.
+    scenario = tmp_path_factory.mktemp('s')
+    ws = scenario / 'ws'
+    check_room_for_jj(ws)
+    server = seed.server.copy(scenario / 'root')
     env = server.open_client(ws, base_env(
-        tmp_path / 'home', [bin_dir]), USER, 'ws', seed_history.PROJECT)
-    return Workspace(ws, env, request.param, server, seed_history.PROJECT, dict(seed.changes), tmp_path)
+        scenario / 'home', [bin_dir]), USER, 'ws', seed_history.PROJECT)
+    return Workspace(ws, env, request.param, server, seed_history.PROJECT, dict(seed.changes), scenario)
 
 
 @pytest.hookimpl(wrapper=True)

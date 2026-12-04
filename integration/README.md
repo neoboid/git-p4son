@@ -43,6 +43,10 @@ root it creates back to the open defaults of earlier versions, so scenarios log 
   anything writes. Your own Perforce servers, `~/.p4enviro`, git and jj config are never read or written.
 - **Backends:** the `workspace` fixture runs each scenario once with git and once with jj. Mark a scenario
   `@pytest.mark.backends('git')` to run it on one only.
+- **Scenario directories:** each scenario works in a short-named directory under pytest's temp dir, `sN`, which the
+  failure report names. jj writes paths up to 158 characters below a workspace, and on Windows it fails on a path
+  over 259 characters, even with long paths enabled, so a scenario refuses a workspace deeper than 101 characters
+  there. Pass a shorter `--basetemp` if yours is.
 
 ## Looking at the seed
 

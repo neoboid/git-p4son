@@ -284,6 +284,8 @@ class Workspace:
     tip: Revision
     bookmarks: dict[str, list[str | None]]
     eol_conversion: str
+    # False when jj did not snapshot the working copy first, as in a dry run, so @ may be behind the files on disk.
+    snapshotted: bool = True
 
     @classmethod
     def load(cls, directory: str, operation: str) -> Self:
@@ -468,9 +470,12 @@ class Workspace:
 
     def check_clean(self) -> None:
         """Raise CommandError, after listing them, if jj left files git doesn't ignore out of its snapshot, or files
-        changed since."""
+        changed since; without a snapshot, if any file on disk differs from the working change."""
         log.heading('Checking jj workspace files')
         files = get_untracked_files(self.working.commit, self.directory)
+        if not self.snapshotted:
+            self._check_snapshotted(files)
+            return
         if files:
             for path in files:
                 log.file_change(path, 'untracked')
@@ -478,6 +483,20 @@ class Workspace:
                                'Track or ignore them first.')
         self.check_unchanged()
         log.success('All files snapshotted, none changed since')
+
+    def _check_snapshotted(self, untracked: list[str]) -> None:
+        """Raise CommandError, after listing them, if files on disk differ from the working change, untracked ones
+        included, as only a snapshot would take them in."""
+        changed = get_changed_files(
+            self.working.commit, self.directory, self.eol_conversion)
+        for path in changed:
+            log.file_change(path, 'modify')
+        for path in untracked:
+            log.file_change(path, 'untracked')
+        if changed or untracked:
+            raise CommandError('jj has not snapshotted the files above, and a dry run does not. Run "jj status" to '
+                               'snapshot them, then track or ignore any it leaves out, or run without --dry-run.')
+        log.success('jj has snapshotted every file')
 
     def check_unchanged(self) -> None:
         """Raise CommandError, after listing them, if tracked files changed since jj's snapshot."""
@@ -593,6 +612,7 @@ def operation(workspace_dir: str, *, lock_only: bool = False,
             workspace_dir, 'log', '-r', '@', '--no-graph', '-T', 'commit_id').stdout[0]
     with working_copy_lock(workspace_dir):
         workspace = Workspace.load(workspace_dir, '@')
+        workspace.snapshotted = snapshot
         workspace.check_line_endings()
         if snapshot:
             workspace.check_ignored()

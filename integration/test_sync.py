@@ -40,14 +40,16 @@ def test_sync_interrupted_partway_finishes_on_a_plain_sync(workspace: Workspace)
         workspace.changes['deletes']), check=False)
 
     assert interrupted.returncode != 0
-    assert 'git p4son sync' in interrupted.stdout + interrupted.stderr
+    assert f'Run "{workspace.backend} p4son sync" to finish it' in interrupted.stdout + \
+        interrupted.stderr
     assert progress.exists()
     partly = workspace.files()
     assert len({path for path in initial.keys() | partly.keys()
                if initial.get(path) != partly.get(path)}) == 2
     refused = workspace.p4son('new', '-m', 'A change', check=False)
     assert refused.returncode != 0
-    assert 'The files on disk are partly synced' in refused.stdout + refused.stderr
+    assert f'partly synced, as an interrupted sync is not finished. Run "{workspace.backend} p4son sync"' in (
+        refused.stdout + refused.stderr)
 
     resumed = workspace.p4son('sync')
 
@@ -154,7 +156,7 @@ def test_sync_killed_partway_finishes_on_a_plain_sync(workspace: Workspace) -> N
     assert killed.returncode != 0
     reported = killed.stdout + killed.stderr
     assert 'signal' in killed.stderr, 'git or jj reports git-p4son killed by a signal'
-    assert 'git p4son sync --abort' not in reported, 'git-p4son got to report the failure'
+    assert 'p4son sync --abort' not in reported, 'git-p4son got to report the failure'
     assert progress.exists()
     assert workspace.files() not in (
         before, latest), 'the kill came partway through the sync'

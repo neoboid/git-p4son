@@ -14,7 +14,7 @@ from .jj_backend import JjBackend
 from .lock import command_lock
 from .sync_progress import AboveCommit
 from .log import log
-from .words import Words
+from .words import Words, naming
 
 BACKENDS = ('git', 'jj')
 
@@ -154,8 +154,8 @@ def open_backend(workspace_dir: str, choice: str | None, *, snapshot: bool = Fal
 
     snapshot has jj snapshot the working copy first and reconcile after."""
     name = selected_backend(workspace_dir, choice)
-    with _own_lock(workspace_dir), jj.operation(workspace_dir, lock_only=name == 'git',
-                                                snapshot=snapshot) as workspace:
+    with naming(name), _own_lock(workspace_dir), jj.operation(workspace_dir, lock_only=name == 'git',
+                                                              snapshot=snapshot) as workspace:
         backend: Backend = GitBackend(
             workspace_dir) if workspace is None else JjBackend(workspace)
         yield backend

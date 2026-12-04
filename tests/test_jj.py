@@ -797,7 +797,7 @@ class TestJjChangeBase(JjP4RepoTestCase):
         self.p4son('new', '-b', self.local[:8])
         self.jj('abandon', self.local)
         self.p4son_fails(
-            'update', message=rf'change_id\({self.local}\).*git p4son update feat -b <base>')
+            'update', message=rf'change_id\({self.local}\).*jj p4son update feat -b <base>')
 
     def test_update_with_b_records_a_new_base_for_a_gone_one(self):
         self.p4son('new', '-b', self.local[:8])
@@ -813,7 +813,7 @@ class TestJjChangeBase(JjP4RepoTestCase):
         self.bookmark('feat')
         self.jj('new')
         self.p4son_fails('update', '-b', 'feat-',
-                         message=r'includes \(number 1\).*below its first commit: git p4son update feat -b <base>')
+                         message=r'includes \(number 1\).*below its first commit: jj p4son update feat -b <base>')
         self.assertEqual(self.base(), f'change_id({self.local})')
 
     def test_review_records_a_change_base_for_every_step(self):
@@ -839,7 +839,7 @@ class TestJjChangeBase(JjP4RepoTestCase):
         # A plain jj command merges the two operations.
         self.jj('status')
         self.p4son_fails(
-            'update', message=r'which no longer resolves.*git p4son update feat -b <base>')
+            'update', message=r'which no longer resolves.*jj p4son update feat -b <base>')
 
     def test_a_revision_with_a_bookmark_still_records_the_bookmark(self):
         self.p4son('new', '-b', 'main')
@@ -1000,7 +1000,7 @@ class TestJjPerCommit(JjP4RepoTestCase):
         out = self.p4son('review', 'feat', '-m', 'Feature', '-b', 'main')
         self.assertRegex(out, r'\[ok\] 2 commits since \w+\n\n# Step 1 of 2: ')
         self.assertRegex(out, rf'\n# Returning to jj change {change}\n(>  .*\n)*'
-                         r'\[ok\] Ran 2 steps, git p4son new feat --review, then git p4son update feat --shelve\n'
+                         r'\[ok\] Ran 2 steps, jj p4son new feat --review, then jj p4son update feat --shelve\n'
                          r'\n# Reconciling jj workspace\n')
 
     def test_a_failing_step_puts_the_working_change_back(self):
@@ -1331,7 +1331,7 @@ class TestJjSyncFromAnywhere(JjP4RepoTestCase):
         self.p4.interrupt_sync('@101', after=1)
         with captured_output() as out, self.assertRaises(KeyboardInterrupt), self.command_args(['sync']) as args:
             sync_command(args)
-        self.assertIn('Run "git p4son sync" to finish it', out.getvalue())
+        self.assertIn('Run "jj p4son sync" to finish it', out.getvalue())
         self.assertNotIn('once it is sorted out', out.getvalue())
 
     def test_a_dry_run_leaves_git_s_head_where_jj_keeps_it(self):
@@ -1428,7 +1428,7 @@ class TestJjSyncFromAnywhere(JjP4RepoTestCase):
         self.jj('bookmark', 'set', 'main', '-r',
                 f'main+ & description(exact:"{subject}\\n")')
         moved = self.describe('main', 'commit_id')
-        out = self.p4son_fails('sync', message='stale.*git p4son sync --abort')
+        out = self.p4son_fails('sync', message='stale.*jj p4son sync --abort')
         self.assertIn(subject, out)
         self.assertNotIn('jj bookmark set', out)
         self.assertEqual(self.describe('main', 'commit_id'), moved)

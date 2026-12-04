@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- With jj, messages that suggest a command name `jj p4son`, such as `jj p4son sync` to finish an interrupted sync
+
 ## 0.15.0
 
 - An interrupted sync is now resumed on the next `git p4son sync`, or given up with `git p4son sync --abort`. It

@@ -17,6 +17,7 @@ from .depot import (
     subdirectory_depot_root,
 )
 from .log import log
+from .words import command, naming
 from .perforce import get_client_spec
 from .skill import install_skill, is_claude_code_installed, is_skill_installed
 from .git import (
@@ -120,7 +121,7 @@ def _configure_split_users(cwd: str) -> None:
         set_self_split(cwd, enabled)
         log.success('on' if enabled else 'off')
     log.info('Split out other users with: '
-             'git p4son sync-split-users add NAME')
+             f'{command()} sync-split-users add NAME')
 
 
 def _configure_sync_branch(cwd: str, new_repo: bool) -> None:
@@ -217,7 +218,7 @@ def _setup_gitignore(cwd: str) -> str:
 def init_command(args: argparse.Namespace) -> int:
     """Execute the init command."""
     cwd = os.getcwd()
-    with workspace_lock(cwd):
+    with workspace_lock(cwd), naming('jj' if jj.is_workspace(cwd) else 'git'):
         return _init_workspace(cwd)
 
 
@@ -269,6 +270,12 @@ def _init_workspace(cwd: str) -> int:
         jj.colocate(cwd)
         log.success('Colocated')
 
+    with naming('jj' if colocate or jj.is_workspace(cwd) else 'git'):
+        _next_steps(cwd, created, colocate, writable, writable_changed)
+    return 0
+
+
+def _next_steps(cwd: str, created: bool, colocate: bool, writable: bool, writable_changed: bool) -> None:
     if created:
         log.heading('Next steps')
         log.info('* Review and edit .gitignore')
@@ -277,11 +284,9 @@ def _init_workspace(cwd: str) -> int:
         if colocate:
             for step in jj.colocate_steps(cwd):
                 log.info(f'* {step}')
-        log.info('* git p4son sync')
+        log.info(f'* {command()} sync')
         if writable:
-            log.info('* git p4son writable apply')
+            log.info(f'* {command()} writable apply')
     elif writable_changed:
         log.heading('Next steps')
-        log.info('* git p4son writable apply, to update the tracked files')
-
-    return 0
+        log.info(f'* {command()} writable apply, to update the tracked files')

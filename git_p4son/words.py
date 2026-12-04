@@ -1,14 +1,29 @@
 """The words a backend's messages and completions use for its ideas."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from .common import CommandError
 
 
+_COMMANDS = {'git': 'git p4son', 'jj': 'jj p4son'}
+_named = ['git']
+
+
 def command() -> str:
-    """The command line that runs git-p4son, as messages name it."""
-    return 'git p4son'
+    """The command line that runs git-p4son, as messages name it: jj p4son while the jj backend runs a command."""
+    return _COMMANDS[_named[-1]]
+
+
+@contextmanager
+def naming(backend: str) -> Iterator[None]:
+    """Have messages name backend's command line while the block runs."""
+    _named.append(backend)
+    try:
+        yield
+    finally:
+        _named.pop()
 
 
 @dataclass(frozen=True)

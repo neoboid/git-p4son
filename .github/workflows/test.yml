@@ -36,6 +36,9 @@ jobs:
           - os: windows-latest
             python-version: '3.13'
             jj: latest
+          - os: windows-latest
+            python-version: '3.11'
+            jj: latest
           - os: ubuntu-latest
             python-version: '3.11'
             jj: floor

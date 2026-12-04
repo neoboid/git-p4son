@@ -238,6 +238,8 @@ class Workspace:
     changes: dict[str, int]
     scratch: Path
     runs: list[Run] = field(default_factory=list)
+    interrupts: int = 0
+    real_p4: str = ''
 
     @cached_property
     def upstream(self) -> DepotBuilder:
@@ -265,16 +267,20 @@ class Workspace:
 
     def interrupt_next_p4_sync(self, after: int, kill: bool = False) -> None:
         """Make the next plain p4 sync, not a preview or a file list, sync only after files and then fail, or with
-        kill, kill git-p4son, as a crash would."""
+        kill, kill git-p4son, as a crash would; called again, it does so for the plain p4 sync after that call."""
         shim_dir = self.scratch / 'interrupting-p4'
-        shim_dir.mkdir()
-        real = shutil.which('p4', path=self.env['PATH'])
-        assert real, 'p4 is not on PATH'
+        if not self.interrupts:
+            shim_dir.mkdir()
+            self.real_p4 = shutil.which('p4', path=self.env['PATH']) or ''
+            assert self.real_p4, 'p4 is not on PATH'
+            self.env['PATH'] = os.pathsep.join(
+                [str(shim_dir), self.env['PATH']])
+        self.interrupts += 1
         shim = shim_dir / 'p4'
-        shim.write_text(_INTERRUPTING_P4.format(python=sys.executable, real=real, after=after, kill=kill,
-                                                marker=str(shim_dir / 'interrupted')), encoding='utf-8')
+        shim.write_text(_INTERRUPTING_P4.format(python=sys.executable, real=self.real_p4, after=after, kill=kill,
+                                                marker=str(shim_dir / f'interrupted-{self.interrupts}')),
+                        encoding='utf-8')
         shim.chmod(0o755)
-        self.env['PATH'] = os.pathsep.join([str(shim_dir), self.env['PATH']])
 
     def init(self, **answers: str) -> Run:
         """Run git p4son init, answering the INIT_QUESTIONS named and taking the default for the rest."""

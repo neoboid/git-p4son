@@ -34,3 +34,22 @@ def test_submit_writes_bytes_as_they_are_and_adds_with_the_types_given(workspace
     files = workspace.depot_files(change)
     assert files['blob.bin'] == b'\0\x01\xff'
     assert files['wide.txt'] == wide
+
+
+@pytest.mark.backends('git')
+def test_an_interrupt_set_again_stops_the_next_plain_sync_after_it(workspace: Workspace) -> None:
+    change = workspace.upstream.submit('three', 'Three files', write={
+        f'proj/three/{name}.txt': f'{name}\n' for name in ('a', 'b', 'c')})
+    three = f'//depot/proj/three/...@{change}'
+    synced = []
+    for _ in range(2):
+        workspace.interrupt_next_p4_sync(after=1)
+        assert workspace.run('p4', 'sync', three, check=False).returncode != 0
+        synced.append(sorted(workspace.have()))
+
+    workspace.p4('sync', three)
+
+    assert synced == [['//depot/proj/three/a.txt'],
+                      ['//depot/proj/three/a.txt', '//depot/proj/three/b.txt']]
+    assert sorted(workspace.have()) == [
+        f'//depot/proj/three/{name}.txt' for name in ('a', 'b', 'c')]

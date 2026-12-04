@@ -613,8 +613,11 @@ def _under_callers_lock(workspace_dir: str) -> bool:
 
 @contextlib.contextmanager
 def operation(workspace_dir: str, *, lock_only: bool = False,
-              snapshot: bool = True) -> Iterator[Workspace | None]:
+              snapshot: bool = True, dry_run: bool = False) -> Iterator[Workspace | None]:
     """Yield the jj workspace, holding jj's working-copy lock until the command finishes.
+
+    dry_run, for a command that snapshots in a real run, refuses git changes jj hasn't imported, as only a snapshot
+    imports them.
 
     Yields None outside a jj workspace, and with lock_only, which only takes the lock and needs no jj. A run under
     git-p4son's own lock, as from a hook, reuses it with lock_only and raises CommandError without."""
@@ -643,6 +646,8 @@ def operation(workspace_dir: str, *, lock_only: bool = False,
     with working_copy_lock(workspace_dir):
         workspace = Workspace.load(workspace_dir, '@')
         workspace.snapshotted = snapshot
+        if dry_run:
+            workspace.check_git_imported()
         workspace.check_line_endings()
         if snapshot:
             workspace.check_ignored()

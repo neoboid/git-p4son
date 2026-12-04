@@ -148,14 +148,16 @@ def selected_backend(workspace_dir: str, choice: str | None) -> str:
 
 
 @contextlib.contextmanager
-def open_backend(workspace_dir: str, choice: str | None, *, snapshot: bool = False) -> Iterator[Backend]:
+def open_backend(workspace_dir: str, choice: str | None, *, snapshot: bool = False,
+                 dry_run: bool = False) -> Iterator[Backend]:
     """Open the backend for one command, holding the workspace's lock: jj's working-copy lock and operation in a jj
     workspace, else git-p4son's own.
 
-    snapshot has jj snapshot the working copy first and reconcile after."""
+    snapshot has jj snapshot the working copy first and reconcile after; dry_run, for a command that snapshots in a
+    real run, has jj refuse git changes it hasn't imported."""
     name = selected_backend(workspace_dir, choice)
     with naming(name), _own_lock(workspace_dir), jj.operation(workspace_dir, lock_only=name == 'git',
-                                                              snapshot=snapshot) as workspace:
+                                                              snapshot=snapshot, dry_run=dry_run) as workspace:
         backend: Backend = GitBackend(
             workspace_dir) if workspace is None else JjBackend(workspace)
         yield backend

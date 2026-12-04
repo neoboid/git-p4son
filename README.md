@@ -1391,7 +1391,9 @@ With the jj backend in a jj workspace:
   `update`, `review`, `sync` or `cherry-pick` refuses files changed or added since jj's last snapshot, as it would
   preview a change without them, though the real run would snapshot them and go on. Any jj command, such as
   `jj status`, snapshots them; track or ignore any new file it leaves out, such as one over
-  `snapshot.max-new-file-size`.
+  `snapshot.max-new-file-size`. As jj imports git's changes only when it snapshots, these dry runs also refuse when
+  git's HEAD or a branch moved since jj's last command, such as after a `git commit` or `git branch`; `jj status`
+  imports them.
 - `init` holds jj's working-copy lock while it sets up the git repository. It also offers to colocate jj and to
   add the `jj p4son` alias, see [Init Command](#init-command).
 

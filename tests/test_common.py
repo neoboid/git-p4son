@@ -315,7 +315,7 @@ class TestStoppingAStreamedCommand(unittest.TestCase):
 class TestStop(unittest.TestCase):
     def test_another_ctrl_c_kills_at_once(self):
         process = mock.Mock()
-        process.wait.side_effect = KeyboardInterrupt
+        process.poll.side_effect = KeyboardInterrupt
         for by_ctrl_c in (False, True):
             with self.subTest(by_ctrl_c=by_ctrl_c), self.assertRaises(KeyboardInterrupt):
                 _stop(process, by_ctrl_c)

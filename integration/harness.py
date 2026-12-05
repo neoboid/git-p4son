@@ -423,9 +423,13 @@ class Workspace:
     def tracked(self) -> list[str]:
         """The paths the backend tracks, sorted."""
         if self.backend == 'jj':
-            # jj lists paths with the platform's separator.
-            return sorted(path.replace('\\', '/') for path in self.jj('file', 'list').stdout.splitlines())
+            return self._jj_paths('file', 'list')
         return sorted(self.git('ls-files').stdout.splitlines())
+
+    def _jj_paths(self, *args: str) -> list[str]:
+        """The paths a jj command lists, one a line, with forward slashes, sorted."""
+        # jj lists paths with the platform's separator.
+        return sorted(path.replace('\\', '/') for path in self.jj(*args).stdout.splitlines())
 
     def assert_clean(self) -> None:
         """Fail unless git, and with jj its working change, holds no changes."""

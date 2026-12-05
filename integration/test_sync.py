@@ -1,6 +1,6 @@
 """Scenarios for git p4son sync."""
 
-from integration.harness import Workspace
+from integration.harness import WINDOWS, WINDOWS_KILLED, Workspace
 
 
 def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> None:
@@ -155,7 +155,10 @@ def test_sync_killed_partway_finishes_on_a_plain_sync(workspace: Workspace) -> N
 
     assert killed.returncode != 0
     reported = killed.stdout + killed.stderr
-    assert 'signal' in killed.stderr, 'git or jj reports git-p4son killed by a signal'
+    if WINDOWS:
+        assert killed.returncode == WINDOWS_KILLED, 'git or jj passes on the exit code git-p4son was killed with'
+    else:
+        assert 'signal' in killed.stderr, 'git or jj reports git-p4son killed by a signal'
     assert 'p4son sync --abort' not in reported, 'git-p4son got to report the failure'
     assert progress.exists()
     assert workspace.files() not in (

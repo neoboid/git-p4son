@@ -91,7 +91,8 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   N files and fails, as a sync killed partway would, and every other command, and every later sync, goes through.
   With `kill=True` it kills git-p4son instead of failing, so git-p4son's own failure handling never runs. Call it
   again to interrupt the plain `p4 sync` after that call too, such as the one an interrupted `sync --abort` runs.
-  It is a Python script, so it works on macOS and Linux only for now.
+  On Windows the stand-in is a launcher `p4.exe`, as pip makes for a console script, and the kill gives git-p4son
+  the exit code `WINDOWS_KILLED`, as Windows has no signals for git or jj to report.
 
 A failing scenario's report gives its directory, which pytest keeps for the last three runs, and every command it
 ran, with its output.

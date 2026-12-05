@@ -10,10 +10,12 @@ from pathlib import Path
 import pytest
 
 from integration import seed as seed_history
-from integration.harness import USER, WINDOWS, Seed, Workspace, base_env, check_room_for_jj
+from integration.harness import (USER, WINDOWS, Seed, Workspace, base_env, check_released, check_room_for_jj,
+                                 remove_scenario)
 
 REPO = Path(__file__).resolve().parent.parent
 BACKENDS = ('git', 'jj')
+_PASSED = pytest.StashKey[bool]()
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -72,8 +74,10 @@ def seed(tmp_path_factory: pytest.TempPathFactory) -> Seed:
 
 @pytest.fixture(params=BACKENDS)
 def workspace(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, seed: Seed,
-              bin_dir: Path) -> Workspace:
-    """An empty workspace of the project on a copy of the seed, driven with the backend the parameter names."""
+              bin_dir: Path) -> Generator[Workspace, None, None]:
+    """An empty workspace of the project on a copy of the seed, driven with the backend the parameter names.
+
+    Its server root must be free after it, which fails on Windows while a p4d holds it; it is deleted if it passed."""
     # A short name rather than tmp_path's, which holds the test's, to leave room for jj's paths on Windows.
     scenario = tmp_path_factory.mktemp('s')
     ws = scenario / 'ws'
@@ -81,13 +85,18 @@ def workspace(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathF
     server = seed.server.copy(scenario / 'root')
     env = server.open_client(ws, base_env(
         scenario / 'home', [bin_dir]), USER, 'ws', seed_history.PROJECT)
-    return Workspace(ws, env, request.param, server, seed_history.PROJECT, dict(seed.changes), scenario)
+    yield Workspace(ws, env, request.param, server, seed_history.PROJECT, dict(seed.changes), scenario)
+    check_released(server.root)
+    if request.node.stash.get(_PASSED, False):
+        remove_scenario(scenario)
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Generator[None, pytest.TestReport,
                                                                                            pytest.TestReport]:
     report = yield
+    if report.when == 'call':
+        item.stash[_PASSED] = report.passed
     workspace = getattr(item, 'funcargs', {}).get('workspace')
     if report.failed and isinstance(workspace, Workspace):
         report.sections.append(

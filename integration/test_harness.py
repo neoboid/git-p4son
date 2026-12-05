@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from integration.harness import WINDOWS, WINDOWS_KILLED, Server, Workspace, base_env, check_room_for_jj, run
+from integration.harness import (WINDOWS, WINDOWS_KILLED, Server, Workspace, base_env, check_room_for_jj, local_text,
+                                 run)
 
 
 def test_a_new_server_lets_anyone_in_and_shows_its_root(tmp_path: Path) -> None:
@@ -38,6 +39,17 @@ def test_depot_files_holds_each_file_exactly_and_only_the_view(workspace: Worksp
     assert files['no-newline.txt'] == b'no newline at end'
     assert 'outside.txt' not in files and not any(
         path.startswith('..') for path in files)
+
+
+@pytest.mark.backends('git')
+def test_local_text_is_how_p4_and_write_text_write_text_here(workspace: Workspace, tmp_path: Path) -> None:
+    written = tmp_path / 'written.txt'
+    written.write_text('one\ntwo\n', encoding='utf-8')
+
+    synced = workspace.depot_files(workspace.changes['initial'])
+
+    assert synced['readme.txt'] == local_text('A project\n')
+    assert written.read_bytes() == local_text('one\ntwo\n')
 
 
 @pytest.mark.backends('git')

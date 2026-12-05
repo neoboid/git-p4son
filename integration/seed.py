@@ -121,11 +121,20 @@ def build_into(folder: Path) -> Seed:
     return Seed(server, depot.changes)
 
 
+def _quote(arg: str) -> str:
+    """arg quoted for the shell a developer pastes into."""
+    return shlex.quote(arg)
+
+
+def _join(args: list[str]) -> str:
+    return ' '.join(map(_quote, args))
+
+
 def describe(seed: Seed, port: str) -> str:
     """How to reach seed's server on port with p4, for a developer to look at it."""
-    p4 = f'p4 -p {shlex.quote(port)} -u {USER} -C utf8'
+    p4 = f'p4 -p {_quote(port)} -u {USER} -C utf8'
     client = f'{USER}-ws'
-    fields = ' '.join(f'--field {shlex.quote(f"{name}={value}")}' for name, value in {
+    fields = ' '.join(f'--field {_quote(f"{name}={value}")}' for name, value in {
         'Root': seed.server.root.parent / client, **CLIENT_FIELDS, 'View': f'{PROJECT} //{client}/...'}.items())
     return '\n'.join([
         f'Server root: {seed.server.root}',
@@ -161,7 +170,7 @@ def main() -> int:
     seed = build_into(folder)
     serving = args.serve is not None
     port = f'localhost:{args.serve}' if serving else seed.server.port
-    daemon = shlex.join(seed.server.daemon(
+    daemon = _join(seed.server.daemon(
         port if serving else 'localhost:PORT'))
     print(describe(seed, port))
     if not serving:

@@ -107,13 +107,13 @@ class TestSyncChangelist(unittest.TestCase):
                       out.getvalue())
         self.assertIn('partially synced', str(ctx.exception))
 
-    def test_unexpected_clobber_raises(self, mock_p4_sync):
-        mock_p4_sync.side_effect = self._clobber('/ws/a.txt')
+    def test_unexpected_clobber_raises_after_listing_the_files_from_the_workspace_root(self, mock_p4_sync):
+        mock_p4_sync.side_effect = self._clobber('C:\\ws\\sub\\a.txt')
         with captured_output() as out, \
                 self.assertRaisesRegex(CommandError, 'unexpectedly refused'):
-            _sync_changelist(SyncPass(12345, 'test'), '//myclient', '/ws',
+            _sync_changelist(SyncPass(12345, 'test'), '//myclient', 'C:\\ws',
                              expected_refusals=set())
-        self.assertIn('\n/ws/a.txt\n', out.getvalue())
+        self.assertIn('\nsub/a.txt\n', out.getvalue())
 
 
 class TestBuildSyncTargets(unittest.TestCase):

@@ -1,12 +1,14 @@
 """The seed every scenario starts from: one depot, its history in named changelists, grown as scenarios need."""
 
 import argparse
+import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
-from integration.harness import CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, DepotBuilder, Seed, Server, base_env, run
+from integration.harness import (CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, WINDOWS, DepotBuilder, Seed, Server,
+                                 base_env, run)
 
 # The depot path a scenario's workspace maps.
 PROJECT = '//depot/proj/...'
@@ -122,8 +124,13 @@ def build_into(folder: Path) -> Seed:
 
 
 def _quote(arg: str) -> str:
-    """arg quoted for the shell a developer pastes into."""
-    return shlex.quote(arg)
+    """arg quoted for the shell a developer pastes into: PowerShell 7 on Windows, a POSIX shell elsewhere."""
+    if not WINDOWS:
+        return shlex.quote(arg)
+    # PowerShell splits a bare -word at a dot.
+    if re.fullmatch(r'[\w./:\\-]+', arg) and not (arg.startswith('-') and '.' in arg):
+        return arg
+    return "'" + arg.replace("'", "''") + "'"
 
 
 def _join(args: list[str]) -> str:

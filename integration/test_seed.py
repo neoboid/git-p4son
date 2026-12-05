@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from integration.harness import CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, Run, base_env, run, ztag
-from integration.seed import PROJECT
+from integration.harness import CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, WINDOWS, Run, base_env, run, ztag
+from integration.seed import PROJECT, _join
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -43,22 +43,23 @@ def printed_command(output: str, after: str) -> str:
 
 
 def run_as_pasted(command: str, cwd: Path) -> str:
-    """Run a printed command through the shell, in a developer's environment whose p4 settings set no charset."""
-    return subprocess.run(command, shell=True, check=True, cwd=cwd, capture_output=True, text=True,
-                          env={**base_env(cwd / 'home', []), 'P4CHARSET': 'none'}).stdout
+    """Run a printed command through the platform's shell, as a developer whose p4 settings set no charset."""
+    shell = ['pwsh', '-NoProfile', '-NonInteractive', '-Command',
+             command] if WINDOWS else ['sh', '-c', command]
+    return run(shell, cwd, {**base_env(cwd / 'home', []), 'P4CHARSET': 'none'}).stdout
 
 
 @pytest.fixture(scope='module')
 def built(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
     """A seed built by the entry point, and what it printed; the tests that use it only read the depot."""
     work = tmp_path_factory.mktemp('built')
-    return work, seed(str(work / 'seed'), home=work / 'home').stdout
+    return work, seed(str(work / "the dev's seed"), home=work / 'home').stdout
 
 
 def test_seed_prints_a_port_that_lists_the_seeds_changelists(built: tuple[Path, str]) -> None:
     work, out = built
 
-    assert printed(out, 'Server root') == str(work / 'seed' / 'root')
+    assert printed(out, 'Server root') == str(work / "the dev's seed" / 'root')
     changes = printed_changes(out)
     listed = run_as_pasted(printed_command(
         out, 'List the changelists:'), work)
@@ -90,6 +91,18 @@ def test_seed_prints_a_command_that_creates_a_client_for_dev(built: tuple[Path, 
     for name, value in CLIENT_FIELDS.items():
         assert f'\n{name}:\t{value}' in spec
     run([*p4, '-c', f'{USER}-ws', 'sync', '-n'], work, env)
+
+
+def test_seed_quotes_each_word_so_the_shell_passes_it_whole(tmp_path: Path) -> None:
+    words = ['-foo.bar', '-p', "it's", 'a b',
+             '$x', '@x', 'x;y', 'a&b', '`x', 'é/ü', '']
+
+    # PowerShell runs a quoted program path only after its call operator.
+    call = '& ' if WINDOWS else ''
+    out = run_as_pasted(call + _join([sys.executable, '-c', 'import sys; print(ascii(sys.argv[1:]))', *words]),
+                        tmp_path)
+
+    assert out.strip() == ascii(words)
 
 
 def test_seed_refuses_a_folder_that_is_not_empty(tmp_path: Path) -> None:

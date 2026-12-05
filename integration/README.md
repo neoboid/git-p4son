@@ -23,8 +23,8 @@ root it creates back to the open defaults of earlier versions, so scenarios log 
   changelists, such as `workspace.changes['edits']`. Grow it as scenarios need. It has production's shape at a small
   scale:
   - a unicode server (`P4CHARSET=utf8`), case-insensitive as p4d is on macOS and Windows, with production's typemap:
-    `binary+l` content (`.uasset`, `.umap`, `.png`), `+w` binaries (`.dll`, `.exe`), source forced to `text`, and a
-    `+l` `resource.h`;
+    `binary+l` content (`.uasset`, `.umap`, `.png`), `+w` binaries (`.dll`, and `.exe` as `binary+w`), source forced
+    to `text`, and a `+l` `resource.h`;
   - clients with `noallwrite noclobber nocompress unlocked nomodtime rmdir`, `SubmitOptions: leaveunchanged` and
     `LineEnd: local`;
   - under `//depot/proj`, the project a workspace maps: `initial` adds `src/`, `docs/` and `readme.txt` next to an

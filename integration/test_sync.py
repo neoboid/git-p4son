@@ -1,6 +1,6 @@
 """Scenarios for git p4son sync."""
 
-from integration.harness import WINDOWS, WINDOWS_KILLED, Workspace
+from integration.harness import WINDOWS, WINDOWS_KILLED, Workspace, local_text
 
 
 def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> None:
@@ -23,7 +23,7 @@ def test_sync_takes_a_change_submitted_upstream_since(workspace: Workspace) -> N
 
     workspace.p4son('sync')
 
-    assert workspace.files()['readme.txt'] == b'A project, edited upstream\n'
+    assert workspace.files() == workspace.depot_files(upstream)
     assert workspace.last_synced() == upstream
     assert workspace.have()['//depot/proj/readme.txt'] == 2
     workspace.assert_clean()
@@ -92,9 +92,9 @@ def test_sync_interrupted_partway_keeps_the_local_edits_made_before_the_resume(w
     workspace.p4son('sync')
 
     assert workspace.files() == workspace.depot_files(workspace.changes['deletes']) | {
-        'readme.txt': b'A project, edited while the sync was interrupted\n',
-        'src/main.c': (b'<<<<<<< Perforce\nint main() { return util(); }\n=======\nint main() { return 3; }\n'
-                       b'>>>>>>> local\n'),
+        'readme.txt': local_text('A project, edited while the sync was interrupted\n'),
+        'src/main.c': local_text('<<<<<<< Perforce\nint main() { return util(); }\n=======\nint main() { return 3; }\n'
+                                 '>>>>>>> local\n'),
     }
     assert workspace.sync_commits() == [
         workspace.changes['deletes'], workspace.changes['initial']]

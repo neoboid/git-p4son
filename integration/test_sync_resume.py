@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from integration.harness import Run, Workspace
+from integration.harness import Run, Workspace, local_text
 
 
 def _output(done: Run) -> str:
@@ -191,7 +191,8 @@ def test_an_abort_keeps_a_git_ignored_add_made_writable_since(workspace: Workspa
 
     assert 'Files not synced (git-ignored and writable)' in aborted.stdout
     assert 'Logs/x.log' in aborted.stdout
-    assert workspace.files() == before | {'Logs/x.log': b'synced first\n'}
+    assert workspace.files() == before | {
+        'Logs/x.log': local_text('synced first\n')}
     assert workspace.have() == have | {'//depot/proj/Logs/x.log': 1}
     assert workspace.last_synced() == newest
     workspace.assert_clean()
@@ -246,7 +247,7 @@ def test_an_edit_during_an_interrupted_abort_comes_back_as_only_the_edit(workspa
 
     assert f'Finishing the interrupted abort: back to CL {base}' in finished.stdout
     assert workspace.files() == before | {
-        'src/z.c': b'top, mine\n1\n2\n3\nbottom\n'}
+        'src/z.c': local_text('top, mine\n1\n2\n3\nbottom\n')}
     assert workspace.have() == have
     assert workspace.last_synced() == base
     assert workspace.changed() == ['src/z.c']

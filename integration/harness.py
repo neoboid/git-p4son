@@ -6,8 +6,11 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -152,6 +155,58 @@ def check_room_for_jj(ws: Path) -> None:
     if WINDOWS and len(str(ws)) + _JJ_DEPTH > _WINDOWS_MAX_PATH:
         raise RuntimeError(
             f'{ws} is too deep for jj on Windows: run pytest with a shorter --basetemp')
+
+
+def _remove_read_only(func: Callable[[str], object], path: str, _: object) -> None:
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def _retry(action: Callable[[], None], wait: float, failure: Callable[[], str]) -> None:
+    """Run action, again while it fails with an OSError, for up to wait seconds.
+
+    Raises AssertionError with failure's text if it still fails then."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            action()
+            return
+        except OSError as e:
+            if time.monotonic() > deadline:
+                raise AssertionError(f'{failure()}\n{e}') from e
+            time.sleep(0.2)
+
+
+def _held(path: Path) -> str:
+    return f'{path} is still held by a process left running, such as a p4d?'
+
+
+def _remove_tree(path: Path) -> None:
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_remove_read_only)
+    else:
+        shutil.rmtree(path, onerror=_remove_read_only)
+
+
+def check_released(root: Path, wait: float = 5.0) -> None:
+    """Check no process holds a file under a server root, by moving it away and back, which Windows refuses then.
+
+    Raises AssertionError if one still does after wait seconds, which on Windows means a p4d left running on it."""
+    moved = root.with_name(root.name + '-released')
+
+    def move_and_back() -> None:
+        if not moved.exists():
+            root.rename(moved)
+        moved.rename(root)
+    _retry(move_and_back, wait,
+           lambda: f'{root} is stuck at {moved}' if moved.exists() else _held(root))
+
+
+def remove_scenario(scenario: Path, wait: float = 5.0) -> None:
+    """Delete a scenario's directory, read-only files too.
+
+    Raises AssertionError if a process still holds a file in it after wait seconds."""
+    _retry(lambda: _remove_tree(scenario), wait, lambda: _held(scenario))
 
 
 def base_env(home: Path, path_prefix: list[Path]) -> dict[str, str]:

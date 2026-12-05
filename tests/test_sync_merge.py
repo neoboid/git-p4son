@@ -688,6 +688,24 @@ class TestMergeChangedFiles(unittest.TestCase):
             self.assertIn('1 binary file has local changes', out.getvalue())
             self.assertIn('resolve conflicts', out.getvalue())
 
+    def test_a_nested_file_is_named_with_forward_slashes(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            binary = os.path.join(workspace, 'Content', 'image.png')
+            os.makedirs(os.path.dirname(binary))
+            with open(binary, 'wb') as f:
+                f.write(b'perforce binary content')
+
+            from git_p4son.sync_merge import merge_changed_files
+            with captured_output() as out:
+                merge_changed_files(
+                    [ChangedFile(binary, 'sync456', self._stage(
+                        '.ours', b'user binary content'), None, is_binary=True)],
+                    workspace, self.temp_root)
+            self.assertIn('Content/image.png: base = sync456\n',
+                          out.getvalue())
+            self.assertIn(
+                '\nContent/image.png\n[warn] 1 binary file', out.getvalue())
+
     def test_deleted_upstream_with_local_changes_not_restored(self):
         """A file deleted upstream with local changes is not restored."""
         with tempfile.TemporaryDirectory() as workspace:
@@ -846,6 +864,12 @@ class TestReportNotSynced(unittest.TestCase):
             '# Git-ignored writable files overwritten by p4 (clobber enabled)\n'
             'a.log\nb.log\n'
             '[warn] 2 files overwritten\n')
+
+    def test_a_nested_file_is_listed_with_forward_slashes(self):
+        preps = [WritableSyncFileSet(ignored=['C:\\ws\\Tools\\Tool.dll'])]
+        with captured_output() as out:
+            report_not_synced(preps, ClobberMode.NOCLOBBER, 'C:\\ws')
+        self.assertIn('\nTools/Tool.dll\n', out.getvalue())
 
     def test_nothing_to_report_prints_nothing(self):
         with captured_output() as out:

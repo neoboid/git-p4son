@@ -7,6 +7,8 @@
 - Python 3.14 is supported, and tested in CI
 - On Windows with Python 3.11, a second Ctrl-C kills a p4 that is still stopping at once, rather than waiting
   for it to exit
+- On Windows, `sync` lists the files it merged back or didn't sync with forward slashes, as git and jj do, rather
+  than backslashes
 
 ## 0.15.1
 

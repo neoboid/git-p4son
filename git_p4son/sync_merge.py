@@ -129,7 +129,7 @@ def _log_file_group(log_fn: Callable[[str], None], files: list[str], singular: s
         return
     if workspace_dir is not None:
         for f in files:
-            log.info(os.path.relpath(f, workspace_dir))
+            log.info(workspace_path(f, workspace_dir))
     log_fn(f'{plural(len(files), singular, plural_noun)} {text}')
 
 
@@ -291,8 +291,8 @@ def _empty_base(temp_root: str) -> str:
 def _merge_back(cf: ChangedFile, workspace_dir: str, temp_root: str) -> str | None:
     """Merge cf's local change back into the workspace; the outcome it is reported under, None for none."""
     filepath = cf.filepath
-    rel_path = os.path.relpath(filepath, workspace_dir)
-    log.info(f'{rel_path}: base = {cf.base_commit or "(none)"}')
+    log.info(
+        f'{workspace_path(filepath, workspace_dir)}: base = {cf.base_commit or "(none)"}')
 
     # Deleted upstream: let the delete stand, local edits stay in git history.
     if not os.path.exists(filepath):
@@ -463,5 +463,5 @@ def report_not_synced(preps: list[WritableSyncFileSet],
         heading, outcome = 'Files not synced (git-ignored and writable)', 'not synced'
     log.heading(heading)
     for f in files:
-        log.info(os.path.relpath(f, workspace_dir))
+        log.info(workspace_path(f, workspace_dir))
     log.warning(f'{plural(len(files), "file")} {outcome}')

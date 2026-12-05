@@ -3,12 +3,14 @@
 import argparse
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from integration.harness import (CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, WINDOWS, DepotBuilder, Seed, Server,
-                                 base_env, run)
+from integration.harness import (CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, WINDOWS, NEW_GROUP, DepotBuilder, Seed,
+                                 Server, base_env, run)
 
 # The depot path a scenario's workspace maps.
 PROJECT = '//depot/proj/...'
@@ -185,13 +187,29 @@ def main() -> int:
         return 0
     print(
         f'Serving until Ctrl-C. To serve it again later: {daemon}', flush=True)
-    p4d = subprocess.Popen(seed.server.daemon(port),
-                           env=base_env(folder / 'home', []))
+    if sys.platform == 'win32':
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
+    # p4d, in a group of its own, gets no Ctrl-C or Ctrl-Break: the seed stops it.
+    env = base_env(folder / 'home', [])
+    p4d = subprocess.Popen(seed.server.daemon(
+        port), env=env, creationflags=NEW_GROUP)
     try:
-        return p4d.wait()
+        # A wait without a timeout can't be interrupted on Windows.
+        while (code := p4d.poll()) is None:
+            time.sleep(0.2)
+        return code
     except KeyboardInterrupt:
-        p4d.terminate()
-        p4d.wait()
+        # A p4d killed mid-write may break the root, which has no journal to recover from.
+        try:
+            run(['p4', '-p', port, '-u', USER, '-C', 'utf8',
+                'admin', 'stop'], folder, env, check=False)
+            p4d.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            if p4d.poll() is None:
+                p4d.terminate()
+                p4d.wait()
     return 0
 
 

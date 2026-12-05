@@ -420,7 +420,7 @@ class Workspace:
     def changed(self) -> list[str]:
         """The paths with uncommitted changes, in git's index and tree or jj's working change, sorted."""
         if self.backend == 'jj':
-            return sorted(self.jj('diff', '--name-only').stdout.splitlines())
+            return self._jj_paths('diff', '--name-only')
         status = self.git('status', '--porcelain',
                           '--untracked-files=all').stdout
         return sorted(line[3:] for line in status.splitlines())

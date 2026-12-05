@@ -106,3 +106,13 @@ def test_a_kill_from_a_venv_python_kills_what_ran_p4(workspace: Workspace, tmp_p
         assert done.returncode == WINDOWS_KILLED
     else:
         assert done.returncode == -signal.SIGKILL
+
+
+@pytest.mark.backends('jj')
+def test_changed_lists_a_nested_path_with_forward_slashes(workspace: Workspace) -> None:
+    workspace.start_at(workspace.changes['initial'])
+    main = workspace.dir / 'src/main.c'
+    main.chmod(0o644)
+    main.write_text('int main() { return 5; }\n', encoding='utf-8')
+
+    assert workspace.changed() == ['src/main.c']

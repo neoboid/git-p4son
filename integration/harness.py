@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -40,6 +41,14 @@ INIT_QUESTIONS = ('depot_root', 'writable',
 _SYNC_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@(\d+)$')
 # The exit code the interrupting p4 kills git-p4son with on Windows, which has no signals: 128 + SIGKILL, as in sh.
 WINDOWS_KILLED = 137
+# Popen creation flags for a process group of its own, and the interrupt a test can send such a process: on Windows
+# a Ctrl-C can't be sent to one group, only a Ctrl-Break.
+if sys.platform == 'win32':
+    NEW_GROUP = subprocess.CREATE_NEW_PROCESS_GROUP
+    INTERRUPT = signal.CTRL_BREAK_EVENT
+else:
+    NEW_GROUP = 0
+    INTERRUPT = signal.SIGINT
 # A p4 that runs the real one, except that the first plain p4 sync stops after AFTER files and fails, as a killed p4
 # would, or with KILL kills git-p4son; its marker file makes it pass everything through from then on.
 _INTERRUPTING_P4 = '''import os, signal, subprocess, sys

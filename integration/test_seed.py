@@ -1,7 +1,6 @@
 """The manual entry point that builds the seed into a folder, to look at with P4V or p4."""
 
 import re
-import signal
 import socket
 import subprocess
 import sys
@@ -10,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from integration.harness import CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, WINDOWS, Run, base_env, run, ztag
+from integration.harness import (CLIENT_FIELDS, INTERRUPT, NEW_GROUP, SEED_USER, UPSTREAM_USER, USER, WINDOWS, Run,
+                                 base_env, run, ztag)
 from integration.seed import PROJECT, _join
 
 REPO = Path(__file__).resolve().parent.parent
@@ -137,7 +137,8 @@ def test_seed_serves_the_root_on_localhost_until_interrupted(tmp_path: Path) -> 
     env = base_env(tmp_path / 'home', [])
     info = ['p4', '-p', f'localhost:{port}', '-u', USER, '-ztag', 'info']
     server = subprocess.Popen(entry_point(str(tmp_path / 'seed'), '--serve', str(port)), cwd=REPO,
-                              env=entry_env(tmp_path / 'home'), stdout=subprocess.PIPE, text=True)
+                              env=entry_env(tmp_path / 'home'), stdout=subprocess.PIPE, text=True,
+                              creationflags=NEW_GROUP)
     try:
         deadline = time.monotonic() + 30
         while (answered := run(info, tmp_path, env, check=False)).returncode != 0 and time.monotonic() < deadline:
@@ -145,13 +146,18 @@ def test_seed_serves_the_root_on_localhost_until_interrupted(tmp_path: Path) -> 
         assert ztag(answered.stdout)[0]['serverRoot'] == str(
             tmp_path / 'seed' / 'root')
     finally:
-        server.send_signal(signal.SIGINT)
+        server.send_signal(INTERRUPT)
         try:
             out, _ = server.communicate(timeout=30)
         except subprocess.TimeoutExpired:
             server.kill()
+            run(['p4', '-p', f'localhost:{port}', '-u', USER,
+                'admin', 'stop'], tmp_path, env, check=False)
             raise
 
     assert server.returncode == 0
     assert printed(out, 'P4PORT') == f'localhost:{port}'
     assert run(info, tmp_path, env, check=False).returncode != 0
+    log = (tmp_path / 'seed' / 'root' /
+           'log').read_text(encoding='utf-8', errors='replace')
+    assert 'Perforce Server shutdown' in log, 'p4d shut down rather than being killed'

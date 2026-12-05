@@ -1,5 +1,6 @@
 """Run git-p4son from the outside: a seed p4d built once, a server of its own per scenario, and workspaces in it."""
 
+import importlib
 import os
 import re
 import shlex
@@ -9,6 +10,7 @@ import sys
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 
 WINDOWS = sys.platform == 'win32'
 # A P4CONFIG name no file has, so no config file anywhere can point p4 at another server.
@@ -36,19 +38,55 @@ USER = 'dev'
 INIT_QUESTIONS = ('depot_root', 'writable',
                   'split_users', 'colocate', 'jj_alias')
 _SYNC_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@(\d+)$')
+# The exit code the interrupting p4 kills git-p4son with on Windows, which has no signals: 128 + SIGKILL, as in sh.
+WINDOWS_KILLED = 137
 # A p4 that runs the real one, except that the first plain p4 sync stops after AFTER files and fails, as a killed p4
-# would, or with KILL kills git-p4son, its parent; its marker file makes it pass everything through from then on.
-_INTERRUPTING_P4 = '''#!{python}
-import os, signal, subprocess, sys
+# would, or with KILL kills git-p4son; its marker file makes it pass everything through from then on.
+_INTERRUPTING_P4 = '''import os, signal, subprocess, sys
+WINDOWS = sys.platform == 'win32'
+
+
+def caller_of_launcher():
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [('size', wintypes.DWORD), ('usage', wintypes.DWORD), ('pid', wintypes.DWORD),
+                    ('heap', ctypes.c_size_t), ('module', wintypes.DWORD), ('threads', wintypes.DWORD),
+                    ('ppid', wintypes.DWORD), ('priority', ctypes.c_long), ('flags', wintypes.DWORD),
+                    ('exe', ctypes.c_wchar * 260)]
+    kernel32 = ctypes.WinDLL('kernel32')
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel32.CreateToolhelp32Snapshot(2, 0)
+    entry = Entry(size=ctypes.sizeof(Entry))
+    processes = dict()
+    found = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+    while found:
+        processes[entry.pid] = (entry.ppid, entry.exe.lower())
+        found = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    kernel32.CloseHandle(snapshot)
+    # The launcher runs a Python, maybe a venv's, which may start the interpreter in turn.
+    launcher = os.path.basename(sys.argv[0]).lower()
+    pid = os.getppid()
+    while processes[pid][1] != launcher:
+        pid = processes[pid][0]
+    return processes[pid][0]
+
+
 args = sys.argv[1:]
 at = args.index('sync') if 'sync' in args else -1
 plain = at >= 0 and '-x' not in args and not any(arg.startswith('-') for arg in args[at + 1:])
 if not plain or os.path.exists({marker!r}):
+    # On Windows a launcher p4.exe runs this script, and would return as soon as execv started p4.
+    if WINDOWS:
+        sys.exit(subprocess.run([{real!r}, *args]).returncode)
     os.execv({real!r}, [{real!r}, *args])
 open({marker!r}, 'w').close()
 subprocess.run([{real!r}, *args[:at + 1], '-m', '{after}', *args[at + 1:]])
 if {kill}:
-    os.kill(os.getppid(), signal.SIGKILL)
+    os.kill(caller_of_launcher() if WINDOWS else os.getppid(), {killed})
 sys.exit(1)
 '''
 
@@ -80,6 +118,19 @@ def run(args: list[str], cwd: Path, env: dict[str, str], input: str | None = Non
     if check and done.returncode != 0:
         raise CommandFailed(str(done))
     return done
+
+
+def _write_launcher(folder: Path, name: str, script: str) -> None:
+    """Write folder/name.exe, which runs the Python script, as pip's launchers for console scripts do."""
+    scripts: Any = importlib.import_module('pip._vendor.distlib.scripts')
+    source = folder / 'source'
+    source.mkdir(exist_ok=True)
+    (source / name).write_text(f'#!python\n{script}', encoding='utf-8')
+    maker = scripts.ScriptMaker(str(source), str(folder))
+    maker.executable = sys.executable
+    maker.variants = {''}
+    maker.force = True
+    maker.make(name)
 
 
 def check_room_for_jj(ws: Path) -> None:
@@ -298,11 +349,15 @@ class Workspace:
             self.env['PATH'] = os.pathsep.join(
                 [str(shim_dir), self.env['PATH']])
         self.interrupts += 1
-        shim = shim_dir / 'p4'
-        shim.write_text(_INTERRUPTING_P4.format(python=sys.executable, real=self.real_p4, after=after, kill=kill,
-                                                marker=str(shim_dir / f'interrupted-{self.interrupts}')),
-                        encoding='utf-8')
-        shim.chmod(0o755)
+        script = _INTERRUPTING_P4.format(real=self.real_p4, after=after, kill=kill,
+                                         killed=WINDOWS_KILLED if WINDOWS else 'signal.SIGKILL',
+                                         marker=str(shim_dir / f'interrupted-{self.interrupts}'))
+        if WINDOWS:
+            _write_launcher(shim_dir, 'p4', script)
+        else:
+            shim = shim_dir / 'p4'
+            shim.write_text(f'#!{sys.executable}\n{script}', encoding='utf-8')
+            shim.chmod(0o755)
 
     def init(self, **answers: str) -> Run:
         """Run git p4son init, answering the INIT_QUESTIONS named and taking the default for the rest."""

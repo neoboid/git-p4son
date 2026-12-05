@@ -1,10 +1,12 @@
 """Checks of the harness's own readers, which every scenario's expectations come from."""
 
+import signal
+import sys
 from pathlib import Path
 
 import pytest
 
-from integration.harness import WINDOWS, Server, Workspace, base_env, check_room_for_jj, run
+from integration.harness import WINDOWS, WINDOWS_KILLED, Server, Workspace, base_env, check_room_for_jj, run
 
 
 def test_a_new_server_lets_anyone_in_and_shows_its_root(tmp_path: Path) -> None:
@@ -72,3 +74,23 @@ def test_an_interrupt_set_again_stops_the_next_plain_sync_after_it(workspace: Wo
                       ['//depot/proj/three/a.txt', '//depot/proj/three/b.txt']]
     assert sorted(workspace.have()) == [
         f'//depot/proj/three/{name}.txt' for name in ('a', 'b', 'c')]
+
+
+@pytest.mark.backends('git')
+def test_a_kill_from_a_venv_python_kills_what_ran_p4(workspace: Workspace, tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    caller = sys.executable
+    venv = tmp_path / 'venv'
+    run([caller, '-m', 'venv', '--without-pip', str(venv)], tmp_path, workspace.env)
+    monkeypatch.setattr(sys, 'executable', str(
+        venv / ('Scripts/python.exe' if WINDOWS else 'bin/python')))
+    workspace.interrupt_next_p4_sync(after=1, kill=True)
+
+    done = workspace.run(caller, '-c', 'import subprocess; subprocess.run(["p4", "sync"]); print("survived")',
+                         check=False)
+
+    assert 'survived' not in done.stdout
+    if sys.platform == 'win32':
+        assert done.returncode == WINDOWS_KILLED
+    else:
+        assert done.returncode == -signal.SIGKILL

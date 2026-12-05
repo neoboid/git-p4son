@@ -12,13 +12,14 @@ from integration.harness import CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, D
 PROJECT = '//depot/proj/...'
 
 
-# Production's typemap, with public Unreal extensions only; a later line wins.
+# Production's typemap, with public Unreal extensions only and .exe typed in full, as p4 on Windows adds +x to a
+# .exe by its name; a later line wins.
 TYPEMAP = """TypeMap:
 \tbinary+l //....uasset
 \tbinary+l //....umap
 \tbinary+l //....png
 \t+w //....dll
-\t+w //....exe
+\tbinary+w //....exe
 \ttext+D //....cpp
 \ttext+D //....h
 \ttext+D //....cs

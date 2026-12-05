@@ -113,7 +113,8 @@ def test_seed_serve_fails_when_p4d_cannot_listen(tmp_path: Path) -> None:
                        check=False)
 
     assert refused.returncode != 0
-    assert 'Address already in use' in refused.stdout + refused.stderr
+    assert re.search(r'Address already in use|WSAEADDRINUSE',
+                     refused.stdout + refused.stderr)
 
 
 def test_seed_serves_the_root_on_localhost_until_interrupted(tmp_path: Path) -> None:

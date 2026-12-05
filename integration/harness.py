@@ -120,6 +120,11 @@ def run(args: list[str], cwd: Path, env: dict[str, str], input: str | None = Non
     return done
 
 
+def local_text(text: str) -> bytes:
+    """text with this platform's line endings, as p4 (LineEnd: local) and Path.write_text write it."""
+    return text.replace('\n', os.linesep).encode('utf-8')
+
+
 def _write_launcher(folder: Path, name: str, script: str) -> None:
     """Write folder/name.exe, which runs the Python script, as pip's launchers for console scripts do."""
     scripts: Any = importlib.import_module('pip._vendor.distlib.scripts')

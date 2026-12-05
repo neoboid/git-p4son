@@ -83,7 +83,8 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
 - `files()`, `depot_files(change)`, `have()`, `tracked()`, `sync_commits()`, `last_synced()`, `changed()` and
   `assert_clean()` read the outcome the same way on both backends. `files()` gives the workspace's files and
   `depot_files(change)` the files a plain `p4 sync` of its view writes at `change`, both as bytes. Compare files
-  against the depot, and spell out contents only where they are the point.
+  against the depot, and spell out contents only where they are the point, as `local_text('...\n')`: a text file
+  has the platform's line endings, as p4 writes it under `LineEnd: local` and `write_text` writes a scenario's edit.
 - The seed's `.gitignore` is an allowlist, `GITIGNORE` in `seed.py`: a file outside its `!` lines syncs but stays
   untracked, and `files()`, `changed()` and `assert_clean()` can't tell. A scenario that adds a new top-level file or
   folder adds a `!` line for it there, or asserts on `tracked()` when being ignored is the point.

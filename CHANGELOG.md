@@ -9,6 +9,8 @@
   for it to exit
 - On Windows, `sync` lists the files it merged back or didn't sync with forward slashes, as git and jj do, rather
   than backslashes
+- When p4 unexpectedly refuses to replace files, `sync` lists them from the workspace root, with forward slashes,
+  rather than as p4's full local paths
 
 ## 0.15.1
 

@@ -149,11 +149,11 @@ class SyncContext:
 def _check_refused(refused: list[str], expected: set[str], returncode: int, workspace_dir: str) -> None:
     """Raise CommandError, after listing them, if p4 refused files not in expected."""
     expected_paths = {workspace_path(f, workspace_dir) for f in expected}
-    unexpected = [f for f in refused
-                  if workspace_path(f, workspace_dir) not in expected_paths]
+    unexpected = [path for path in (workspace_path(f, workspace_dir) for f in refused)
+                  if path not in expected_paths]
     if unexpected:
-        for f in unexpected:
-            log.info(f)
+        for path in unexpected:
+            log.info(path)
         raise CommandError(
             'p4 unexpectedly refused to replace the files above', returncode=returncode)
     if refused:

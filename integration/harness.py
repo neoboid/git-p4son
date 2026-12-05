@@ -72,7 +72,9 @@ class CommandFailed(AssertionError):
 
 def run(args: list[str], cwd: Path, env: dict[str, str], input: str | None = None, check: bool = True) -> Run:
     """Run args in cwd with env; raises CommandFailed if check and it exits non-zero."""
-    result = subprocess.run(args, cwd=cwd, env={**env, 'PWD': str(cwd)}, input=input or '',
+    # Windows looks a program up on the harness's own PATH, not env's.
+    program = shutil.which(args[0], path=env.get('PATH')) or args[0]
+    result = subprocess.run([program, *args[1:]], cwd=cwd, env={**env, 'PWD': str(cwd)}, input=input or '',
                             capture_output=True, text=True, encoding='utf-8', errors='replace')
     done = Run(args, result.returncode, result.stdout, result.stderr)
     if check and done.returncode != 0:

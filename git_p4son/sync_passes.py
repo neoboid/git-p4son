@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from .backend import Backend
-from .common import CommandError, RunError
+from .common import CommandError, RunError, workspace_path
 from .words import command
 from .git import (
     SyncState, files_changed_outside_syncs, format_cherry_pick_subject, format_sync_subject, get_head_commit,
@@ -19,7 +19,7 @@ from .log import log, plural
 from .processes import check_no_blocking_processes
 from .sync_progress import (
     LocalChange, NoProgress, PassLists, ProgressPass, ProgressRecorder, SyncProgress, give_up, local_path, local_paths,
-    progress_path, workspace_path,
+    progress_path,
 )
 from .sync_merge import (
     ChangedFile, ChangedFileRef, IntersyncChange, WritableSyncFileSet, merge_changed_files, merge_intersync_changes,

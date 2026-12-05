@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from . import CONFIG_DIR, __version__
-from .common import CommandError, normalize_workspace_path
+from .common import CommandError, workspace_path
 from .config import ensure_config_dir
 from .perforce import P4SyncPreviewFile
 from .sync_merge import ChangedFile, WritableSyncFileSet
@@ -250,11 +250,6 @@ def local_path(path: str, workspace_dir: str) -> str:
 
 def local_paths(paths: list[str], workspace_dir: str) -> list[str]:
     return [local_path(path, workspace_dir) for path in paths]
-
-
-def workspace_path(filepath: str, workspace_dir: str) -> str:
-    """filepath as a slash path from the workspace root, which tells the same file however it is spelled."""
-    return normalize_workspace_path(filepath, workspace_dir, allow_outside=True) or filepath
 
 
 def progress_path(workspace_dir: str) -> str:

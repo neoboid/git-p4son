@@ -72,6 +72,11 @@ def normalize_workspace_path(filename: str, workspace_dir: str,
     return normalized_filename.replace('\\', '/')
 
 
+def workspace_path(filepath: str, workspace_dir: str) -> str:
+    """filepath as a slash path from the workspace root, which tells the same file however it is spelled."""
+    return normalize_workspace_path(filepath, workspace_dir, allow_outside=True) or filepath
+
+
 class CommandError(Exception):
     """Raised for logic/validation errors in commands."""
 

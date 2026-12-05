@@ -36,7 +36,10 @@ root it creates back to the open defaults of earlier versions, so scenarios log 
     as `content_and_source`, which changes content and source together.
 - **A scenario's server:** a copy of the seed's root, run in rsh mode. Each p4 command starts p4d on the root, so no
   daemon runs and no port is taken. A scenario may submit to its copy freely: `workspace.upstream.submit(...)`
-  submits as a second user, and adds the changelist to `workspace.changes`.
+  submits as a second user, and adds the changelist to `workspace.changes`. Windows uses rsh too, though a p4 command
+  costs about 180-200 ms there against 44-52 ms with a daemon (#396): a scenario runs about 23 p4 commands, so rsh
+  costs about 20-25 s of a 3.5-minute parallel run, and a daemon per scenario would spend a fifth of that starting and
+  stopping, and need a port each.
 - **Isolation:** each scenario gets a home directory of its own and an environment built from a short list of the
   developer's variables (`PATH`, the temp dir, the locale). `P4CONFIG` names a file that doesn't exist, the other p4
   settings files, git's global config and jj's config live in that home, and the p4 connection is checked before
@@ -44,9 +47,11 @@ root it creates back to the open defaults of earlier versions, so scenarios log 
 - **Backends:** the `workspace` fixture runs each scenario once with git and once with jj. Mark a scenario
   `@pytest.mark.backends('git')` to run it on one only.
 - **Scenario directories:** each scenario works in a short-named directory under pytest's temp dir, `sN`, which the
-  failure report names. jj writes paths up to 158 characters below a workspace, and on Windows it fails on a path
-  over 259 characters, even with long paths enabled, so a scenario refuses a workspace deeper than 101 characters
-  there. Pass a shorter `--basetemp` if yours is.
+  failure report names. A scenario that passes is deleted after it; one that fails is kept. On Windows a p4d left
+  running on a scenario's root, as when p4 is killed mid-command over rsh, holds its files, and the scenario errors
+  at teardown, passing or not: a scenario that kills p4 mid-command stops the p4d it leaves. jj writes paths up to
+  158 characters below a workspace, and on Windows it fails on a path over 259 characters, even with long paths
+  enabled, so a scenario refuses a workspace deeper than 101 characters there; pass a shorter `--basetemp` then.
 
 ## Looking at the seed
 

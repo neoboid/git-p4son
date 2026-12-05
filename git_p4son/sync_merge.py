@@ -5,7 +5,7 @@ import os
 from collections.abc import Callable, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field
 
-from .common import normalize_workspace_path
+from .common import normalize_workspace_path, workspace_path
 from .git import (
     find_base_commits, get_blob_oids, get_files_at_commits, get_tracked_files,
     merge_file,
@@ -343,8 +343,7 @@ def _by_outcome(merged: Sequence[tuple[str, str | None]], workspace_dir: str) ->
     quiet = ('clean', None)
     last: dict[str, tuple[str, str | None]] = {}
     for path, outcome in merged:
-        key = normalize_workspace_path(
-            path, workspace_dir, allow_outside=True) or path
+        key = workspace_path(path, workspace_dir)
         if outcome not in quiet or key not in last or last[key][1] in quiet:
             last[key] = (last[key][0] if key in last else path, outcome)
     outcomes: dict[str | None, list[str]] = {}

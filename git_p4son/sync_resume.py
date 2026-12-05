@@ -8,7 +8,7 @@ import tempfile
 from dataclasses import dataclass, field
 
 from .backend import Backend
-from .common import CommandError, RevisionNotFoundError
+from .common import CommandError, RevisionNotFoundError, workspace_path
 from .words import command
 from .git import (
     SyncState, commit_files, delete_ref, is_sync_subject, get_files_at_commits,
@@ -19,7 +19,7 @@ from .processes import check_no_blocking_processes
 from .sync_progress import (
     INTERSYNC_COMMITS_REF, INTERSYNC_REF, AboveCommit, IntersyncFile, IntersyncSave, PassLists,
     ProgressPass, ProgressRecorder, SyncProgress, give_up, local_path, local_paths, StaleSyncProgress, remove_sync_progress,
-    workspace_path, write_sync_progress,
+    write_sync_progress,
 )
 from .sync_merge import IntersyncChange, WritableSyncFileSet
 from .writable import is_user_writable, is_writable_mode, make_read_only, make_writable

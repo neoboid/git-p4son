@@ -216,9 +216,9 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   `ProgressRecorder` keeps it in step as `run_sync_passes` and `_resume_sync_passes` go; `read_sync_progress` reads it
   back for a resume, refusing one a newer git-p4son wrote, `check_no_interrupted_sync` refuses `new`, `update`, `review`
   and `cherry-pick` while it exists, as the files on disk are partly synced. `local_path` and `local_paths` turn stored
-  paths into local ones, and `workspace_path` a local path into a stored one, for the other modules too. `give_up()`
-  names `sync --abort` beside each way to finish an interrupted sync, and `StaleSyncProgress` is the stale refusal,
-  which an abort catches.
+  paths into local ones, for the other modules too, and `common.workspace_path` a local path into a stored one.
+  `give_up()` names `sync --abort` beside each way to finish an interrupted sync, and `StaleSyncProgress` is the stale
+  refusal, which an abort catches.
 
 - **`per_commit.py`** - `run_per_commit` runs a git p4son command on each commit since a base branch, in-process, with
   that commit checked out through the backend, for `new --per-commit` and `update --per-commit`. The steps skip
@@ -435,7 +435,8 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   an error or Ctrl-C with SIGINT, or on Windows with a Ctrl-Break to a process group of its own, and kills after 10
   seconds or on a second Ctrl-C), commands run on the terminal (`run_interactive()`, used by review tools), commands
   whose stdout is read while their stderr shows (`run_for_output()`, used by sync targets), `normalize_workspace_path`,
-  and `restoring` (the backends' `checkouts` return through it).
+  `workspace_path` (a path as a slash path from the workspace root), and `restoring` (the backends' `checkouts` return
+  through it).
 
 - **`prompt.py`** - The interactive prompts `init` asks with: `prompt_choice`, `prompt_menu` and `prompt_numbered`,
   answered by an option, its first letter or its number, each returning None at the end of input.

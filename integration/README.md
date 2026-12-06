@@ -1,7 +1,7 @@
 # Integration tests
 
 These run git-p4son from the outside, as a user does, against real git and jj repositories and a local p4d. They
-are not part of the unit tests in `tests/` or the pre-push hook. `scripts/bump-version.py` runs them before a
+are not part of the unit tests in `tests/` or CI. `scripts/bump-version.py` runs them before a
 release, and refuses where they can't run. Run them by hand:
 
 ```sh

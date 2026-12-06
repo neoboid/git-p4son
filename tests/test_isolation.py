@@ -39,7 +39,7 @@ class TestGlobalGitConfig(GitRepoTestCase):
 
 
 class TestRunFromAHook(GitRepoTestCase):
-    """A git hook in a linked worktree passes GIT_DIR down, as pre-push does to the tests it runs."""
+    """A git hook in a linked worktree passes GIT_DIR down, as a hook does to the tests it runs."""
 
     def test_a_test_that_commits_leaves_the_hook_s_repository_alone(self):
         self.git('commit', '-q', '--allow-empty', '-m', 'Hook\'s')

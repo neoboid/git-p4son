@@ -40,9 +40,8 @@ applies, as Git for Windows sets `core.autocrlf` there. It also drops the variab
 (`git rev-parse --local-env-vars`), as a hook in a linked worktree passes its `GIT_DIR` down to the tests it runs.
 
 The integration tests in `integration/` run git-p4son from the outside, installed in a venv, against real git, jj and
-a local p4d in rsh mode; see `integration/README.md`. They need `p4d` and `p4` on `PATH`, run on macOS and Linux for
-now (Linux untested), and are not part of the unit tests or CI. The bump script runs them before a
-release:
+a local p4d in rsh mode; see `integration/README.md`. They need `p4d` and `p4` on `PATH`, run on macOS and Windows
+(Linux untested), and are not part of the unit tests or CI. The bump script runs them before a release:
 ```bash
 python -m pytest integration
 ```

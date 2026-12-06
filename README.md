@@ -1634,8 +1634,8 @@ The repository includes git hooks in the `hooks/` directory:
 
 - **pre-commit** - verifies that staged Python files are formatted with `autopep8`. Install it with
   `pip install autopep8`.
-- **pre-push** - runs the test suite and blocks the push if any test fails. It needs `pytest` installed, and runs
-  the tests in parallel when `pytest-xdist` is too.
+
+The tests and the type check run in CI on every pull request, which `main` requires to pass before a merge.
 
 To activate the hooks, run:
 

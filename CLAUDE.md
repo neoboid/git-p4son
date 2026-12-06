@@ -14,7 +14,7 @@ local development.
 # Install in development mode, with the test, format and type-check tools
 pip install -e . pytest pytest-xdist autopep8 mypy==2.4.0
 
-# Point git at the repo's hooks: pre-commit checks autopep8, pre-push runs the tests and the type check
+# Point git at the repo's hooks: pre-commit checks autopep8
 scripts/setup-hooks.sh
 
 # Run the tool
@@ -41,7 +41,7 @@ applies, as Git for Windows sets `core.autocrlf` there. It also drops the variab
 
 The integration tests in `integration/` run git-p4son from the outside, installed in a venv, against real git, jj and
 a local p4d in rsh mode; see `integration/README.md`. They need `p4d` and `p4` on `PATH`, run on macOS and Linux for
-now (Linux untested), and are not part of the unit tests or the pre-push hook. The bump script runs them before a
+now (Linux untested), and are not part of the unit tests or CI. The bump script runs them before a
 release:
 ```bash
 python -m pytest integration

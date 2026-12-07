@@ -325,6 +325,12 @@ class DepotBuilder:
         run(['p4', 'sync', '-q'], ws, self.env)
         self.changes = {} if changes is None else changes
 
+    def _p4_files(self, command: list[str], files: list[str]) -> None:
+        """Run the p4 command on files, given on stdin, as a command line has room for only so many."""
+        if files:
+            run(['p4', '-x', '-', *command], self.ws, self.env,
+                input=''.join(f'{file}\n' for file in files))
+
     def submit(self, name: str, description: str, write: dict[str, str | bytes] | None = None,
                delete: list[str] | None = None, types: dict[str, str] | None = None) -> int:
         """Submit write (depot-relative path: content, added or edited) and delete as changelist name; types gives an
@@ -337,8 +343,7 @@ class DepotBuilder:
                 added.setdefault((types or {}).get(
                     path, ''), []).append(str(file))
         edited = [str(file) for file in files.values() if file.exists()]
-        if edited:
-            run(['p4', 'edit', *edited], self.ws, self.env)
+        self._p4_files(['edit'], edited)
         for path, content in write.items():
             file = files[path]
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -347,11 +352,10 @@ class DepotBuilder:
             else:
                 file.write_text(content, encoding='utf-8', newline='\n')
         for filetype, paths in added.items():
-            run(['p4', 'add', *(['-t', filetype] if filetype else []),
-                *paths], self.ws, self.env)
-        if delete:
-            run(['p4', 'delete', *(str(self.ws / path)
-                for path in delete)], self.ws, self.env)
+            self._p4_files(
+                ['add', *(['-t', filetype] if filetype else [])], paths)
+        self._p4_files(['delete'], [str(self.ws / path)
+                       for path in delete or []])
         out = run(['p4', '-ztag', 'submit', '-d', description],
                   self.ws, self.env).stdout
         self.changes[name] = int(next(r['submittedChange']

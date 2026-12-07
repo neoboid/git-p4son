@@ -314,3 +314,18 @@ def test_a_file_of_the_users_where_the_pass_adds_a_utf16_file_is_kept(workspace:
         'src/mine.txt': local_text('mine\n')}
     assert workspace.last_synced() == adds
     assert workspace.changed() == ['src/mine.txt']
+
+
+def test_a_half_written_utf16_add_is_cleared(workspace: Workspace) -> None:
+    adds, expected = _interrupt_before_adds(
+        workspace, {
+            'proj/src/half.txt': 'one é\ntwo\nthree\n'.encode('utf-16')},
+        types={'proj/src/half.txt': 'utf16'})
+    p4s = expected['src/half.txt']
+    (workspace.dir / 'src/half.txt').write_bytes(p4s[:len(p4s) // 2 + 1])
+
+    workspace.p4son('sync')
+
+    assert workspace.files() == expected
+    assert workspace.last_synced() == adds
+    workspace.assert_clean()

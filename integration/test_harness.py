@@ -1,5 +1,6 @@
 """Checks of the harness's own readers, which every scenario's expectations come from."""
 
+import os
 import signal
 import socket
 import stat
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from integration.harness import (USER, WINDOWS, WINDOWS_KILLED, Server, Workspace, base_env, check_room_for_jj,
-                                 check_released, local_text, remove_scenario, run)
+                                 check_released, local_text, remove_scenario, run, ztag)
 
 
 def test_a_new_server_lets_anyone_in_and_shows_its_root(tmp_path: Path) -> None:
@@ -71,6 +72,30 @@ def test_submit_writes_bytes_as_they_are_and_adds_with_the_types_given(workspace
     files = workspace.depot_files(change)
     assert files['blob.bin'] == b'\0\x01\xff'
     assert files['wide.txt'] == wide
+
+
+@pytest.mark.backends('git')
+def test_submit_adds_edits_and_deletes_more_paths_than_a_command_line_holds(workspace: Workspace) -> None:
+    upstream = workspace.upstream
+    name = 'proj/many/' + 'x' * 100 + '{:05}.txt'
+    if sys.platform == 'win32':
+        limit = 32_767
+    else:
+        limit = os.sysconf('SC_ARG_MAX')
+    paths = [name.format(i) for i in range(
+        limit // len(str(upstream.ws / name)) + 1)]
+
+    added = upstream.submit('many', 'Add many files',
+                            write=dict.fromkeys(paths, 'one\n'))
+    edited = upstream.submit('many-edit', 'Edit them',
+                             write=dict.fromkeys(paths, 'two\n'))
+    deleted = upstream.submit('many-delete', 'Delete them', delete=paths)
+
+    for change, action in ((added, 'add'), (edited, 'edit'), (deleted, 'delete')):
+        revisions = ztag(workspace.p4('-ztag', 'files',
+                         f'//depot/proj/many/...@={change}').stdout)
+        assert [revision['action']
+                for revision in revisions] == [action] * len(paths)
 
 
 @pytest.mark.backends('git')

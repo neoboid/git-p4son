@@ -836,7 +836,9 @@ def find_base_commits(filepaths: list[str], before_commit: str,
 
 def merge_file(current_path: str, base_path: str, other_path: str,
                labels: tuple[str, str, str]) -> tuple[bool, bytes]:
-    """Three-way merge of file paths using git merge-file; returns (clean, merged_content)."""
+    """Three-way merge of file paths using git merge-file; returns (clean, merged_content).
+
+    Raises RunError, with git's stderr, where git refuses the merge, as for content it takes for binary."""
     current_label, base_label, other_label = labels
     result = run(
         ['git', 'merge-file', '-p',
@@ -844,5 +846,8 @@ def merge_file(current_path: str, base_path: str, other_path: str,
          '-L', current_label, '-L', base_label, '-L', other_label,
          current_path, base_path, other_path],
         text=False, fail_on_returncode=False)
-    # git merge-file -p: exit 0 = clean, >0 = conflicts (count), <0 = error
+    # git merge-file -p: exit 0 = clean, 1-127 = conflicts (count), -1 (255) = error
+    if not 0 <= result.returncode <= 127:
+        raise RunError('git merge-file refused the merge', result.returncode,
+                       result.stderr.decode(errors='replace').splitlines())
     return (result.returncode == 0, result.stdout)

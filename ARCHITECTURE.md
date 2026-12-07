@@ -193,10 +193,10 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   its last, as a later clean merge carries an earlier one's conflict markers along (`_by_outcome`);
   `stage_changed_files` stages a local change (`ChangedFileRef`) from the pre-sync commit and its base, for a pass and
   for a resume. `merge_intersync_changes` applies the changes made while a sync was interrupted (`IntersyncChange`) onto
-  the files as they then stand: a 3-way merge for text, the user's version for binary, an add written, a delete applied
-  to an unchanged file and kept for a changed one, and an edit to a file Perforce deleted restored, reported with an
-  interrupted run's intersync outcomes under a heading of their own. `report_not_synced` lists the git-ignored writable
-  files p4 refused or overwrote.
+  the files as they then stand: a 3-way merge for text, the user's version for binary and where `merge_file` refuses the
+  merge, with git's reason logged, an add written, a delete applied to an unchanged file and kept for a changed one, and
+  an edit to a file Perforce deleted restored, reported with an interrupted run's intersync outcomes under a heading of
+  their own. `report_not_synced` lists the git-ignored writable files p4 refused or overwrote.
 
 - **`sync_progress.py`** - The sync progress: what an interrupted sync has left to do, in
   `.git-p4son/sync-progress.toml` (`version = 1`), written to a temporary file and renamed into place, retried a few

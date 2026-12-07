@@ -77,6 +77,11 @@ def _workspace_endings(content: bytes | None, uses_crlf: bool, binary: bool) -> 
     return _to_crlf(content) if content is not None and uses_crlf and not binary else content
 
 
+def _holds_nul(*contents: bytes | None) -> bool:
+    """Whether any of contents holds a NUL byte, as content git takes for binary does, such as UTF-16."""
+    return any(b'\0' in content for content in contents if content)
+
+
 def _write_file(filepath: str, content: bytes) -> None:
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     make_writable([filepath])
@@ -88,8 +93,9 @@ def _stage_changed_file(ref: ChangedFileRef, rel_path: str,
                         ours: bytes | None, base: bytes | None,
                         temp_root: str, uses_crlf: bool) -> ChangedFile:
     """Stage HEAD and baseline content of a changed file, text in the workspace line ending."""
-    ours = _workspace_endings(ours, uses_crlf, ref.is_binary)
-    base = _workspace_endings(base, uses_crlf, ref.is_binary)
+    binary = ref.is_binary or _holds_nul(ours, base)
+    ours = _workspace_endings(ours, uses_crlf, binary)
+    base = _workspace_endings(base, uses_crlf, binary)
 
     ours_path = (_stage_temp_content(temp_root, rel_path, '.ours', ours)
                  if ours is not None else None)
@@ -97,7 +103,7 @@ def _stage_changed_file(ref: ChangedFileRef, rel_path: str,
                  if base is not None else None)
     return ChangedFile(filepath=ref.filepath, base_commit=ref.base_commit,
                        ours_path=ours_path, base_path=base_path,
-                       is_binary=ref.is_binary, added_both=ref.added_both)
+                       is_binary=binary, added_both=ref.added_both)
 
 
 def stage_changed_files(refs: list[ChangedFileRef], pre_sync_head_commit: str, workspace_dir: str, temp_root: str,
@@ -413,8 +419,7 @@ def _read(filepath: str) -> bytes | None:
 def _merge_intersync(change: IntersyncChange, workspace_dir: str, temp_root: str, uses_crlf: bool) -> str | None:
     """Apply change onto the file as it now stands; the outcome it is reported under, None for no change."""
     # Sniffed, as a file the user added has no Perforce file type to tell.
-    binary = any(b'\0' in content for content in (
-        change.ours, change.base) if content)
+    binary = _holds_nul(change.ours, change.base)
     ours = _workspace_endings(change.ours, uses_crlf, binary)
     base = _workspace_endings(change.base, uses_crlf, binary)
     if ours == base:

@@ -13,6 +13,8 @@
   rather than as p4's full local paths
 - A local change `sync` merges back onto a file git can't merge, such as a `utf16` one, keeps your version, listed
   as "could not be merged by git, local version restored" with git's reason, rather than leaving the file empty
+- On Windows, a local change to a `utf16` file that `sync` merges back is put back as you left it, rather than with a
+  stray byte added at each line ending
 
 ## 0.15.1
 

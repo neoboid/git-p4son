@@ -284,34 +284,33 @@ class TestPrepareWritableFiles(unittest.TestCase):
 
     @mock.patch('git_p4son.sync_merge.get_blob_oids')
     @mock.patch('git_p4son.sync_merge.get_files_at_commits')
-    @mock.patch('git_p4son.sync_merge.find_base_commits',
-                return_value={'image.png': 'sync456'})
+    @mock.patch('git_p4son.sync_merge.find_base_commits')
     @mock.patch('git_p4son.sync_merge.p4_head_types')
     @mock.patch('git_p4son.sync_merge.get_tracked_files',
                 side_effect=lambda paths, ws: set(paths))
     def test_crlf_workspace_leaves_binary_content_untouched(
-            self, _tracked, mock_fstat, _find_base, mock_get_file,
+            self, _tracked, mock_fstat, mock_find_base, mock_get_file,
             mock_oids):
-        """In a CRLF workspace binary content is staged verbatim."""
-        with tempfile.TemporaryDirectory() as ws:
-            path = self._make_file(ws, 'image.png')
-            mock_fstat.return_value = {path: 'binary'}
+        """In a CRLF workspace binary content, and any with NUL bytes, such as a utf16 file's, is staged verbatim."""
+        cases = [('image.png', 'binary', b'\0a\nb\n', b'\0c\nd\n'),
+                 ('wide.txt', 'utf16', 'mine\r\n'.encode('utf-16'), 'base\r\n'.encode('utf-16'))]
+        for name, head_type, ours, base in cases:
+            with self.subTest(head_type), tempfile.TemporaryDirectory() as ws:
+                path = self._make_file(ws, name)
+                mock_fstat.return_value = {path: head_type}
+                mock_find_base.return_value = {name: 'sync456'}
+                mock_oids.return_value = {
+                    ('head123', name): 'oid_head',
+                    ('sync456', name): 'oid_base'}
+                mock_get_file.side_effect = _files_at_commits(
+                    lambda rel, commit, _ws, ours=ours, base=base: ours if commit == 'head123' else base)
 
-            mock_oids.return_value = {
-                ('head123', 'image.png'): 'oid_head',
-                ('sync456', 'image.png'): 'oid_base'}
+                result = _prepare([preview_update(path)], ws, 'head123',
+                                  self.temp_root, uses_crlf=True)
 
-            def fake_get_file(rel, commit, _ws):
-                return b'\0a\nb\n' if commit == 'head123' \
-                    else b'\0c\nd\n'
-            mock_get_file.side_effect = _files_at_commits(fake_get_file)
-
-            result = _prepare([preview_update(path)], ws, 'head123',
-                              self.temp_root, uses_crlf=True)
-
-            cf = result.changed[0]
-            self.assertTrue(cf.is_binary)
-            self.assertEqual(self._read(cf.ours_path), b'\0a\nb\n')
+                cf = result.changed[0]
+                self.assertTrue(cf.is_binary)
+                self.assertEqual(self._read(cf.ours_path), ours)
 
     @mock.patch('git_p4son.sync_merge.find_base_commits', return_value={})
     @mock.patch('git_p4son.sync_merge.get_files_at_commits',

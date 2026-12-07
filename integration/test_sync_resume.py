@@ -253,7 +253,7 @@ def test_an_edit_during_an_interrupted_abort_comes_back_as_only_the_edit(workspa
     assert workspace.changed() == ['src/z.c']
 
 
-def _interrupt_before_adds(workspace: Workspace, write: dict[str, str],
+def _interrupt_before_adds(workspace: Workspace, write: dict[str, str | bytes],
                            types: dict[str, str] | None = None) -> tuple[int, dict[str, bytes]]:
     """Submit write upstream after src/a.txt and sync it, interrupted once p4 has synced a.txt; the changelist and
     the files a plain p4 sync writes at it."""
@@ -301,3 +301,16 @@ def test_a_half_written_add_longer_than_the_compared_start_is_cleared(workspace:
     assert workspace.files() == expected
     assert workspace.last_synced() == adds
     workspace.assert_clean()
+
+
+def test_a_file_of_the_users_where_the_pass_adds_a_utf16_file_is_kept(workspace: Workspace) -> None:
+    adds, expected = _interrupt_before_adds(
+        workspace, {'proj/src/mine.txt': 'p4\n'.encode('utf-16')}, types={'proj/src/mine.txt': 'utf16'})
+    (workspace.dir / 'src/mine.txt').write_bytes(b'mine\n')
+
+    workspace.p4son('sync')
+
+    assert workspace.files() == expected | {
+        'src/mine.txt': local_text('mine\n')}
+    assert workspace.last_synced() == adds
+    assert workspace.changed() == ['src/mine.txt']

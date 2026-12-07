@@ -5,7 +5,7 @@ import os
 from collections.abc import Callable, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field
 
-from .common import normalize_workspace_path, workspace_path
+from .common import RunError, normalize_workspace_path, workspace_path
 from .git import (
     find_base_commits, get_blob_oids, get_files_at_commits, get_tracked_files,
     merge_file,
@@ -288,6 +288,16 @@ def _empty_base(temp_root: str) -> str:
     return path
 
 
+def _merged_or_refused(filepath: str, base_path: str, ours_path: str) -> tuple[bool, bytes] | None:
+    """merge_file's result, or None where git refuses the merge, with git's reason logged."""
+    try:
+        return merge_file(filepath, base_path, ours_path, _MERGE_LABELS)
+    except RunError as error:
+        for line in error.stderr:
+            log.info(line)
+        return None
+
+
 def _merge_back(cf: ChangedFile, workspace_dir: str, temp_root: str) -> str | None:
     """Merge cf's local change back into the workspace; the outcome it is reported under, None for none."""
     filepath = cf.filepath
@@ -301,13 +311,13 @@ def _merge_back(cf: ChangedFile, workspace_dir: str, temp_root: str) -> str | No
     if cf.ours_path is None:
         return 'deleted-locally'
 
-    if cf.is_binary:
+    result = None if cf.is_binary else _merged_or_refused(
+        filepath, cf.base_path or _empty_base(temp_root), cf.ours_path)
+    if result is None:
         with open(cf.ours_path, 'rb') as f:
             _write_file(filepath, f.read())
-        return 'binary'
-
-    clean, merged = merge_file(filepath, cf.base_path or _empty_base(temp_root), cf.ours_path,
-                               _MERGE_LABELS)
+        return 'binary' if cf.is_binary else 'unmerged'
+    clean, merged = result
     _write_file(filepath, merged)
 
     if clean:
@@ -359,6 +369,7 @@ _OUTCOMES = {
     'added-both': ('file was', 'files were',
                    'added both locally and in Perforce - no common baseline, conflict markers show both full versions'),
     'binary': ('binary file has', 'binary files have', 'local changes, local version restored'),
+    'unmerged': ('file', 'files', 'could not be merged by git, local version restored'),
     'deleted-upstream': ('file', 'files',
                          'deleted in Perforce but modified locally, local edits available via git history'),
     'deleted-locally': ('file', 'files', 'deleted locally but modified in Perforce'),
@@ -421,15 +432,18 @@ def _merge_intersync(change: IntersyncChange, workspace_dir: str, temp_root: str
     if current is None:
         _write_file(filepath, ours)
         return 'clean' if base is None else 'restored'
-    if binary:
+    result = None
+    if not binary:
+        rel_path = os.path.relpath(filepath, workspace_dir)
+        ours_path = _stage_temp_content(
+            temp_root, rel_path, '.intersync.ours', ours)
+        base_path = (_empty_base(temp_root) if base is None
+                     else _stage_temp_content(temp_root, rel_path, '.intersync.base', base))
+        result = _merged_or_refused(filepath, base_path, ours_path)
+    if result is None:
         _write_file(filepath, ours)
-        return 'binary'
-    rel_path = os.path.relpath(filepath, workspace_dir)
-    ours_path = _stage_temp_content(
-        temp_root, rel_path, '.intersync.ours', ours)
-    base_path = (_empty_base(temp_root) if base is None
-                 else _stage_temp_content(temp_root, rel_path, '.intersync.base', base))
-    clean, merged = merge_file(filepath, base_path, ours_path, _MERGE_LABELS)
+        return 'binary' if binary else 'unmerged'
+    clean, merged = result
     _write_file(filepath, merged)
     return 'clean' if clean else 'conflicts'
 

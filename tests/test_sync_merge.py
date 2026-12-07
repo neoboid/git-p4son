@@ -555,6 +555,15 @@ class TestMergeIntersyncChanges(unittest.TestCase):
         self.assertEqual((self.disk('a.bin'), self.heard),
                          (b'mine\0', ['binary']))
 
+    def test_a_text_add_onto_a_file_git_takes_for_binary_restores_the_user_s_version(self):
+        self.disk('a.txt', 'p4\n'.encode('utf-16'))
+        out = self.merge('a.txt', b'mine\n', None)
+        self.assertEqual((self.disk('a.txt'), self.heard),
+                         (b'mine\n', ['unmerged']))
+        self.assertIn('Cannot merge binary files', out)
+        self.assertIn(
+            '1 file could not be merged by git, local version restored', out)
+
     def test_text_takes_the_workspace_s_line_endings(self):
         self.disk('a.txt', b'top\r\na\r\n')
         self.merge('a.txt', b'a\nmine\n', b'a\n', uses_crlf=True)
@@ -647,6 +656,26 @@ class TestMergeChangedFiles(unittest.TestCase):
                 self.assertEqual(f.read(), b'user binary content')
 
             mock_merge.assert_not_called()
+
+    def test_a_text_change_onto_a_file_git_takes_for_binary_restores_the_user_s_version(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            filepath = os.path.join(workspace, 'wide.txt')
+            with open(filepath, 'wb') as f:
+                f.write('p4\n'.encode('utf-16'))
+            heard = []
+
+            with captured_output() as out:
+                merge_changed_files(
+                    [ChangedFile(
+                        filepath=filepath, base_commit='sync456',
+                        ours_path=self._stage('.ours', b'mine\n'),
+                        base_path=self._stage('.base', b'base\n'))],
+                    workspace, self.temp_root, lambda path, outcome: heard.append(outcome))
+
+            with open(filepath, 'rb') as f:
+                self.assertEqual(f.read(), b'mine\n')
+            self.assertEqual(heard, ['unmerged'])
+            self.assertIn('Cannot merge binary files', out.getvalue())
 
     def test_on_merged_hears_of_each_file_once_it_is_merged_back(self):
         with tempfile.TemporaryDirectory() as workspace:

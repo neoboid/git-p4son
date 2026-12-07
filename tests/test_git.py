@@ -638,6 +638,10 @@ class TestMergeFile(unittest.TestCase):
             paths[name] = path
         return paths
 
+    def _merge(self, p):
+        return merge_file(p['current'], p['base'], p['other'],
+                          ('Perforce', 'base', 'local'))
+
     def test_clean_merge(self):
         base = b'aaa\nbbb\nccc\nddd\neee\nfff\nggg\n'
         current = b'aaa\nbbb changed by p4\nccc\nddd\neee\nfff\nggg\n'
@@ -645,8 +649,7 @@ class TestMergeFile(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             p = self._write_inputs(tmpdir, current, base, other)
-            clean, merged = merge_file(p['current'], p['base'], p['other'],
-                                       ('Perforce', 'base', 'local'))
+            clean, merged = self._merge(p)
             self.assertTrue(clean)
             self.assertIn(b'changed by p4', merged)
             self.assertIn(b'changed locally', merged)
@@ -658,11 +661,19 @@ class TestMergeFile(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             p = self._write_inputs(tmpdir, current, base, other)
-            clean, merged = merge_file(p['current'], p['base'], p['other'],
-                                       ('Perforce', 'base', 'local'))
+            clean, merged = self._merge(p)
             self.assertFalse(clean)
             self.assertIn(b'<<<<<<< Perforce\n', merged)
             self.assertIn(b'>>>>>>> local\n', merged)
+
+    def test_content_git_takes_for_binary_is_not_merged(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            p = self._write_inputs(
+                tmpdir, 'p4\n'.encode('utf-16'), b'', b'mine\n')
+            with self.assertRaises(RunError) as refused:
+                self._merge(p)
+            self.assertIn('Cannot merge binary files',
+                          ' '.join(refused.exception.stderr))
 
 
 class TestBranchExists(GitRepoTestCase):

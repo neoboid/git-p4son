@@ -11,6 +11,8 @@
   than backslashes
 - When p4 unexpectedly refuses to replace files, `sync` lists them from the workspace root, with forward slashes,
   rather than as p4's full local paths
+- A local change `sync` merges back onto a file git can't merge, such as a `utf16` one, keeps your version, listed
+  as "could not be merged by git, local version restored" with git's reason, rather than leaving the file empty
 
 ## 0.15.1
 

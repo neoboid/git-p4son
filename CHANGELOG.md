@@ -15,6 +15,8 @@
   as "could not be merged by git, local version restored" with git's reason, rather than leaving the file empty
 - On Windows, a local change to a `utf16` file that `sync` merges back is put back as you left it, rather than with a
   stray byte added at each line ending
+- Resuming an interrupted sync clears a `utf16` file p4 was partway through writing, as it does a text one, rather
+  than keeping the half-written file as a change of yours
 
 ## 0.15.1
 

@@ -782,6 +782,37 @@ class TestBeginsDepotRevision(unittest.TestCase):
         start = b'a' * _COMPARED_BYTES
         self.assertTrue(self.check(start + b'mine', start + b'p4s'))
 
+    def test_a_utf16_prefix_of_what_p4_prints_in_utf8_is_p4_s(self):
+        written = 'one é\r\ntwo \U0001F600\r\n'.encode('utf-16')
+        depot = 'one é\r\ntwo \U0001F600\r\nthree\r\n'.encode('utf-8')
+        for cut in (len(written), len(written) - 1, len(written) - 3, 9):
+            with self.subTest(cut=cut):
+                self.assertTrue(self.check(written[:cut], depot))
+
+    def test_utf16_bytes_p4_stores_as_they_are_are_p4_s(self):
+        written = 'one\r\ntwo\r\n'.encode('utf-16')
+        self.assertTrue(self.check(written[:9], written))
+
+    def test_utf16_text_longer_in_utf8_than_the_compared_start_is_compared_that_far(self):
+        text = '中' * (_COMPARED_BYTES // 2)
+        self.assertTrue(self.check(text.encode('utf-16')
+                        [:_COMPARED_BYTES], (text + 'p4s').encode('utf-8')))
+
+    def test_utf16_text_whose_printed_start_ends_inside_a_crlf_is_p4_s(self):
+        line = '中' * 9 + '\r\n'
+        width = len(line.encode('utf-8'))
+        lead = 'x' * \
+            ((_COMPARED_BYTES - 1 - line.encode('utf-8').index(b'\r')) % width)
+        text = lead + line * (_COMPARED_BYTES // width + 10)
+        self.assertEqual(text.encode('utf-8')
+                         [_COMPARED_BYTES - 1:_COMPARED_BYTES + 1], b'\r\n')
+        self.assertTrue(self.check(
+            text.encode('utf-16'), text.encode('utf-8')))
+
+    def test_utf16_content_that_differs_is_the_user_s(self):
+        self.assertFalse(self.check(
+            'one\r\nmine\r\n'.encode('utf-16'), b'one\r\ntwo\r\n'))
+
 
 class TestSyncPutsRight(SyncTestCase):
     """A resume first puts right what the interruption left: files behind the have-list, and p4's leftovers."""

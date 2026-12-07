@@ -66,8 +66,9 @@ pytest option, such as `--require`, in `tests/conftest.py`.
   and the pass's adds on disk that a `p4 sync -n` of them still lists as adds, and its deletes, which an abort's pass
   adds back, (`p4_sync_pending`), unless the stored lists account for them as ignored or added on both sides, and only
   when the file holds the start of the depot revision p4 was writing, compared over the first MiB of each, as the file
-  can be large (`p4_print_start`), as p4 leaves it, line endings aside, any other being the user's, found from p4, not
-  git, so ignored folders too; a symlink or a folder at such an add is refused before anything reads it
+  can be large (`p4_print_start`), as p4 leaves it, line endings aside, a UTF-16 file also in the UTF-8 that `p4 print`
+  gives a utf16 one in (`_utf16_as_utf8`), any other being the user's, found from p4, not git, so ignored folders too; a
+  symlink or a folder at such an add is refused before anything reads it
   (`_refuse_links`, `_refuse_folders`), as the compare cannot read a link, nor a save keep one, and p4 cannot write the
   add over a folder. Any other changed file is an intersync change, one the user made while the sync was interrupted
   (`_Intersync`): once the hooks have run, `_save_intersync` commits each such file's content under `ours/`

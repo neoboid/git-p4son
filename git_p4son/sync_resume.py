@@ -1,6 +1,7 @@
 """Resuming an interrupted sync from its sync progress, or giving it up."""
 
 import argparse
+import codecs
 import contextlib
 import dataclasses
 import os
@@ -106,10 +107,34 @@ def _begins_depot_revision(filepath: str, revision: str, workspace_dir: str) -> 
     depot = p4_print_start(filepath, revision, _COMPARED_BYTES, workspace_dir)
     if depot is None:
         return False
+    capped = len(depot) == _COMPARED_BYTES
+    depot = depot.replace(b'\r\n', b'\n')
+    if capped:
+        # The cap may fall between a \r and its \n.
+        depot = depot.removesuffix(b'\r')
     with open(filepath, 'rb') as f:
-        written = f.read(_COMPARED_BYTES).replace(b'\r\n', b'\n')
-    # A file cut between \r and \n ends in a lone \r.
-    return depot.replace(b'\r\n', b'\n').startswith(written.removesuffix(b'\r'))
+        raw = f.read(_COMPARED_BYTES)
+    # p4 print gives a utf16 file in the client's charset, UTF-8 under a utf8 one, other files as they are stored.
+    for written in (raw, _utf16_as_utf8(raw)):
+        if written is None:
+            continue
+        written = written.replace(b'\r\n', b'\n')
+        if capped:
+            written = written[:len(depot)]
+        # A file cut between \r and \n ends in a lone \r.
+        if depot.startswith(written.removesuffix(b'\r')):
+            return True
+    return False
+
+
+def _utf16_as_utf8(raw: bytes) -> bytes | None:
+    """raw, UTF-16 with a BOM, in UTF-8 up to its last whole character; None for anything else."""
+    if not raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return None
+    try:
+        return codecs.getincrementaldecoder('utf-16')().decode(raw).encode('utf-8')
+    except UnicodeDecodeError:
+        return None
 
 
 def _sort_files(progress: SyncProgress, backend: Backend, clobber_mode: ClobberMode, workspace_dir: str, *,

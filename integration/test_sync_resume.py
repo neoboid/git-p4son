@@ -251,3 +251,53 @@ def test_an_edit_during_an_interrupted_abort_comes_back_as_only_the_edit(workspa
     assert workspace.have() == have
     assert workspace.last_synced() == base
     assert workspace.changed() == ['src/z.c']
+
+
+def _interrupt_before_adds(workspace: Workspace, write: dict[str, str],
+                           types: dict[str, str] | None = None) -> tuple[int, dict[str, bytes]]:
+    """Submit write upstream after src/a.txt and sync it, interrupted once p4 has synced a.txt; the changelist and
+    the files a plain p4 sync writes at it."""
+    _start_at_the_newest(workspace)
+    adds = workspace.upstream.submit('adds', 'Add files', write={
+                                     'proj/src/a.txt': 'a\n', **write}, types=types)
+    _interrupt_after_first(workspace, adds)
+    for path in write:
+        assert not (workspace.dir / path.removeprefix('proj/')
+                    ).exists(), f'the resume has {path} left to add'
+    return adds, workspace.depot_files(adds)
+
+
+@pytest.mark.parametrize('filetype', ['text', 'text+k'])
+def test_a_half_written_add_is_cleared_and_a_file_of_the_users_is_kept(workspace: Workspace, filetype: str) -> None:
+    content = '$Id$\none\ntwo\nthree\n'
+    adds, expected = _interrupt_before_adds(
+        workspace, {'proj/src/half.txt': content,
+                    'proj/src/mine.txt': content},
+        types={'proj/src/half.txt': filetype, 'proj/src/mine.txt': filetype})
+    p4s = expected['src/half.txt']
+    # Cut before the last \n: on Windows the file then holds CRLFs and ends in a lone \r.
+    (workspace.dir / 'src/half.txt').write_bytes(p4s[:p4s.rindex(b'\n')])
+    (workspace.dir / 'src/mine.txt').write_bytes(b'mine\n')
+
+    workspace.p4son('sync')
+
+    files = workspace.files()
+    mine = files['src/mine.txt']
+    assert b'mine' in mine and expected['src/mine.txt'].splitlines()[0] in mine
+    assert files == expected | {'src/mine.txt': mine}
+    assert workspace.last_synced() == adds
+    assert workspace.changed() == ['src/mine.txt']
+
+
+def test_a_half_written_add_longer_than_the_compared_start_is_cleared(workspace: Workspace) -> None:
+    adds, expected = _interrupt_before_adds(
+        workspace, {'proj/src/big.txt': ''.join(f'line {i:07}\n' for i in range(120_000))})
+    # 1.25 MiB, past the 1 MiB of each that the resume compares.
+    (workspace.dir /
+     'src/big.txt').write_bytes(expected['src/big.txt'][:5 << 18])
+
+    workspace.p4son('sync')
+
+    assert workspace.files() == expected
+    assert workspace.last_synced() == adds
+    workspace.assert_clean()

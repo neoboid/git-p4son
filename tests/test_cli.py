@@ -2,11 +2,13 @@
 
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
 from unittest import mock
 
+from git_p4son.changelist_store import save_changelist_alias
 from git_p4son.cli import (
     create_parser,
     main,
@@ -16,7 +18,7 @@ from git_p4son.common import CommandError, RunError
 from git_p4son.config import ConfigError
 from git_p4son.git_backend import GitBackend
 from git_p4son.log import log
-from tests.helpers import GitRepoTestCase, WorkspaceTestCase, captured_output, start_patch
+from tests.helpers import FakeP4, GitRepoTestCase, WorkspaceTestCase, captured_output, start_patch
 
 
 class TestCreateParser(unittest.TestCase):
@@ -665,6 +667,43 @@ class TestCompletionCommand(unittest.TestCase):
                 path = self.path(*argv)
                 self.assertEqual(os.path.basename(path), name)
                 self.assertTrue(os.path.isfile(path))
+
+
+class TestJsonResult(GitRepoTestCase):
+    """--output json prints only JSON lines, a command's result included, as a result event."""
+
+    def build_workspace(self):
+        super().build_workspace()
+        for subject in ('Initial', 'Add feature'):
+            self.commit(subject)
+
+    def setUp(self):
+        super().setUp()
+        self.p4 = FakeP4(self.ws)
+        self.p4.install(self)
+        self.p4.pending['101'] = ['Pending']
+        save_changelist_alias('feature', '101', self.ws, force=False)
+        start_patch(self, 'git_p4son.skill.get_workspace_dir',
+                    return_value=self.ws)
+        self.addCleanup(log.set_output, 'text')
+        log.set_output('json')
+
+    def results(self, *argv):
+        records = [json.loads(line) for line in self.p4son(*argv).splitlines()]
+        return [record['lines'] for record in records if record['kind'] == 'result']
+
+    def test_each_command_s_result_is_an_event(self):
+        for argv, check in ((['list-changes', '-b', 'HEAD~1'], lambda lines: lines == ['1. Add feature']),
+                            (['alias', 'show', 'feature'],
+                             lambda lines: lines == ['101']),
+                            (['alias', 'clean', '--porcelain'],
+                             lambda lines: lines == ['kept feature 101']),
+                            (['completion', 'bash'], lambda lines: len(
+                                lines) == 1 and lines[0].endswith('git-p4son.bash')),
+                            (['skill', 'show'], lambda lines: lines[0] == '# Working with git-p4son')):
+            with self.subTest(argv=argv):
+                [lines] = self.results(*argv)
+                self.assertTrue(check(lines), lines)
 
 
 class TestOutputMode(WorkspaceTestCase):

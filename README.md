@@ -1223,11 +1223,11 @@ Job stack:
 JSON object per line for each event, a step's start (`job_start`) and end (`job_end`, with its status, message and
 data), a command and its exit code, a status line, a list (`item`) and so on, each with its step's `job` id, its
 `parent` and its `depth`. A failure is the `failure` of the last `job_end`, the command's own, with its job stack, error
-and advice. What a command printed stays out of it, unless the terminal shows it too, as a hook's output. JSON output
-asks no questions: a question is an event, with its `key`, `options` and `default`, and is answered up front, as
-`init`'s are with [`--answer`](#init-command). A command's result, such as `list-changes`' list or `alias show`'s
-changelist, still prints as it does with `--porcelain`, on lines of its own between the events: a reader takes the
-lines that start with `{` as events and the rest as the result.
+and advice. What a command printed stays out of it, unless the terminal shows it too, as a hook's output or a review
+tool's, as `output` events; a review tool gets no input. JSON output asks no questions: a question is an event, with its
+`key`, `options` and `default`, and is answered up front, as `init`'s are with [`--answer`](#init-command). A command's
+result, such as `list-changes`' list or `alias show`'s changelist, is a `result` event, its `lines` as `--porcelain`
+prints them, so every line is a JSON object.
 
 ### Log files
 

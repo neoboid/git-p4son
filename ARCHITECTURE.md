@@ -159,8 +159,8 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
 - **`review`** - Has no module: its parser runs `new_command` as `new --review --per-commit`.
 
 - **`list_changes.py`** - The `list-changes` command: prints the numbered commit subjects since a base branch, the
-  command's result, printed directly from its job. `--porcelain` sets the parser's `quiet`, as `alias show` does, so
-  `run_command` runs it under `log.quiet` and only the list reaches stdout.
+  command's result, logged from its job with `log.result`. `--porcelain` sets the parser's `quiet`, as `alias show`
+  does, so `run_command` runs it under `log.quiet` and only the list reaches stdout.
 
 - **`alias.py`** - The `alias` actions (`list`, `show`, `new`, `rename`, `delete`, `clean`), each an `alias_*_command`
   built on `changelist_store.py`. `new` refuses a CL `update` can't edit through `lib.check_own_pending`. `rename` takes
@@ -170,7 +170,7 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   version saved in another case or under a now reserved name a free lowercase one (`lowercase_aliases`,
   `migrate_changelist_aliases`), a job per alias; it and `delete --all` go on past an alias that fails to delete, then
   raise `CommandError` with the count and what was done. `clean --porcelain` sets `quiet`, as
-  `list-changes --porcelain` does, and prints one line per alias directly.
+  `list-changes --porcelain` does, and logs one result line per alias.
 
 - **`init.py`** - The `init` command, `InitJob`: checks it runs in a Perforce workspace, then asks for the depot root,
   writable mode, split users, the Claude Code skill and, with jj 0.41 or newer, colocating jj and the `jj p4son` alias,
@@ -480,13 +480,12 @@ and the log file, decide how it looks. The flow is job -> `log` call -> event in
   stop over the shape of its output. `Tree.strict`, which `tests/__init__.py` sets for every test run, raises it as
   `JobShapeError` instead.
 
-- **`log.py`** - The `log` singleton, through which all user-facing output goes, but for a command's result, such as
-  `alias show`'s changelist or `list-changes`' list, which is printed directly, so `log.quiet` leaves it: warning and
-  error lines, info lines, command lines with a spinner and their results, child process output and
-  elapsed times, each an event in the current job. `set_output` picks the terminal's renderer, a `Frontend`, and
-  `cli` opens the log file (`log.file_log`), or discards it when `core.log` is false. `log.quiet()` scopes quiet mode,
-  which silences the terminal, to a block; the log file still gets the events, marked quiet. `result` logs a command's
-  result as an event, which quiet output still prints, unindented. `plural` formats counts.
+- **`log.py`** - The `log` singleton, through which all user-facing output goes: warning and error lines, info lines,
+  command lines with a spinner and their results, child process output and elapsed times, each an event in the current
+  job. `set_output` picks the terminal's renderer, a `Frontend`, and `cli` opens the log file (`log.file_log`), or
+  discards it when `core.log` is false. `log.quiet()` scopes quiet mode, which silences the terminal, to a block; the
+  log file still gets the events, marked quiet. `result` logs a command's result, such as `alias show`'s changelist or
+  `list-changes`' list, which quiet output still prints, unindented. `plural` formats counts.
 
 - **`render.py`** - The sinks. `TerminalRenderer` draws the events flat, as git-p4son always has, a job that started
   others getting a second heading for its result, or as a tree indented by depth (`--output tree`), with a spinner on an

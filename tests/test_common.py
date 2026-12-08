@@ -3,6 +3,7 @@
 import _thread
 import contextlib
 import io
+import json
 import os
 import signal
 import subprocess
@@ -348,6 +349,50 @@ class TestRunInteractive(unittest.TestCase):
     def test_a_missing_executable_raises(self):
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(FileNotFoundError):
             run_interactive(['definitely-not-a-real-binary-p4son'])
+
+    def test_json_output_streams_the_child_s_output_as_events(self):
+        from git_p4son.log import log
+        self.addCleanup(log.set_output, 'text')
+        log.set_output('json')
+        script = 'print("tool output"); print("second line")'
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            result = run_interactive([sys.executable, '-c', script])
+        records = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([record['line'] for record in records if record['kind'] == 'output'],
+                         ['tool output', 'second line'])
+        self.assertEqual(result.returncode, 0)
+
+    def test_json_output_gives_the_child_no_stdin_so_a_question_gets_no_answer(self):
+        from git_p4son.log import log
+        self.addCleanup(log.set_output, 'text')
+        log.set_output('json')
+        script = 'import sys; print("Submit? ", end="", flush=True); print("answer:", repr(sys.stdin.readline()))'
+        read, write = os.pipe()
+        os.write(write, b'y\n')
+        saved = os.dup(0)
+        try:
+            os.dup2(read, 0)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                run_interactive([sys.executable, '-c', script])
+        finally:
+            os.dup2(saved, 0)
+            for fd in (saved, read, write):
+                os.close(fd)
+        records = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([record['line'] for record in records if record['kind'] == 'output'],
+                         ["Submit? answer: ''"])
+
+    def test_a_failure_while_streaming_kills_the_child(self):
+        from git_p4son.log import log
+        self.addCleanup(log.set_output, 'text')
+        log.set_output('json')
+        script = 'import time; print("started", flush=True); time.sleep(30)'
+        start = time.monotonic()
+        with contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(log, 'output', side_effect=RuntimeError('broken')), \
+                self.assertRaisesRegex(RuntimeError, 'broken'):
+            run_interactive([sys.executable, '-c', script])
+        self.assertLess(time.monotonic() - start, 10)
 
 
 class TestMissingExecutable(unittest.TestCase):

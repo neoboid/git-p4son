@@ -1,8 +1,7 @@
-"""Structured output: all user-facing output goes through the `log` singleton, but for a command's result.
+"""Structured output: all user-facing output goes through the `log` singleton.
 
 Each call becomes an event in the tree of jobs (events.py), which the sinks render (render.py): the terminal, as text,
-a tree or JSON lines, and the log file. A result, such as `alias show`'s changelist or `list-changes`' list, is
-printed directly, so `log.quiet` leaves it."""
+a tree or JSON lines, and the log file."""
 
 import contextlib
 import threading

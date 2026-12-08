@@ -135,8 +135,9 @@ these together, with a CHANGELOG note:
   carries on past, such as a failing hook.
 - A question is a `Question` (`questions.py`) with a key, asked with `ask()`, never with `input()`, so it can be
   answered up front, as `init --answer KEY=VALUE` does, and in JSON output.
-- Only status lines follow a step's last command, and a command's result, such as `alias show`'s, is printed directly
-  so `--porcelain` keeps it. The command test helpers fail on a line after a step's status (`stray_lines`).
+- Only status lines follow a step's last command, and a command's result, such as `alias show`'s, goes through
+  `log.result`, which quiet output still prints, so `--porcelain` keeps it. The command test helpers fail on a line
+  after a step's status (`stray_lines`).
 
 ## Git Conventions
 

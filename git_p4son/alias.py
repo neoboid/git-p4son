@@ -57,7 +57,7 @@ def alias_list_command(args: argparse.Namespace) -> int:
 
 def alias_show_command(args: argparse.Namespace) -> int:
     """Execute the 'alias show' command."""
-    print(load_changelist_alias(args.alias, args.workspace_dir))
+    log.result([load_changelist_alias(args.alias, args.workspace_dir)])
     return 0
 
 
@@ -203,7 +203,7 @@ def _clean(workspace_dir: str, dry_run: bool, porcelain: bool) -> Result[None]:
                 action, message = 'failed', ''
             actions.append(action)
             if porcelain:
-                print(f'{action} {name} {changelist or "-"}')
+                log.result([f'{action} {name} {changelist or "-"}'])
             if action == 'failed':
                 return warn(f'Not deleted, {why}')
             return ok(f'{message}, {why}')

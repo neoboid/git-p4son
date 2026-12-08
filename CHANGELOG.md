@@ -2,23 +2,18 @@
 
 ## Unreleased
 
-- With jj, giving up an interrupted sync with `--abort` no longer leaves an empty file staged in git's index for
-  each file the sync had added
-- Python 3.14 is supported, and tested in CI
-- On Windows with Python 3.11, a second Ctrl-C kills a p4 that is still stopping at once, rather than waiting
-  for it to exit
-- On Windows, `sync` lists the files it merged back or didn't sync with forward slashes, as git and jj do, rather
-  than backslashes
-- When p4 unexpectedly refuses to replace files, `sync` lists them from the workspace root, with forward slashes,
-  rather than as p4's full local paths
-- A local change `sync` merges back onto a file git can't merge, such as a `utf16` one, keeps your version, listed
-  as "could not be merged by git, local version restored" with git's reason, rather than leaving the file empty
-- On Windows, a local change to a `utf16` file that `sync` merges back is put back as you left it, rather than with a
-  stray byte added at each line ending
-- Resuming an interrupted sync clears a `utf16` file p4 was partway through writing, as it does a text one, rather
-  than keeping the half-written file as a change of yours
-- In a workspace with CRLF line endings, the conflict markers `sync` writes into a file it merges back end in CRLF
-  too, rather than LF where the file had no earlier version
+## 0.15.2
+
+- Python 3.14 is supported
+- With jj, `sync --abort` no longer leaves an empty file staged for each file the sync had added
+- `sync` keeps your version of a file git can't merge back, such as a `utf16` one, rather than leaving it empty
+- Resuming an interrupted sync clears a half-written `utf16` file, as it does a text one
+- In a CRLF workspace, conflict markers in a merged-back file use CRLF too
+- `sync` lists the files p4 refused to replace from the workspace root
+- On Windows:
+  - `sync` lists files with forward slashes, as git and jj do
+  - a merged-back `utf16` file no longer gets a stray byte at each line ending
+  - with Python 3.11, a second Ctrl-C stops p4 at once
 
 ## 0.15.1
 

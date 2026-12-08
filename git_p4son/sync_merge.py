@@ -2,6 +2,7 @@
 
 import dataclasses
 import os
+import re
 from collections.abc import Callable, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field
 
@@ -21,6 +22,9 @@ from .perforce import (
 from .writable import is_user_writable, make_read_only, make_writable
 
 _MERGE_LABELS = ('Perforce', 'base', 'local')
+_CONFLICT_MARKER_LF = re.compile(
+    rb'^(<{7} ' + re.escape(_MERGE_LABELS[0].encode()) + rb'|={7}|>{7} '
+    + re.escape(_MERGE_LABELS[2].encode()) + rb')\n', re.MULTILINE)
 # Told each file's path and the outcome it is reported under, once it is merged back.
 OnMerged = Callable[[str, str | None], None]
 
@@ -294,17 +298,23 @@ def _empty_base(temp_root: str) -> str:
     return path
 
 
-def _merged_or_refused(filepath: str, base_path: str, ours_path: str) -> tuple[bool, bytes] | None:
+def _merged_or_refused(filepath: str, base_path: str, ours_path: str,
+                       uses_crlf: bool) -> tuple[bool, bytes] | None:
     """merge_file's result, or None where git refuses the merge, with git's reason logged."""
     try:
-        return merge_file(filepath, base_path, ours_path, _MERGE_LABELS)
+        clean, merged = merge_file(
+            filepath, base_path, ours_path, _MERGE_LABELS)
     except RunError as error:
         for line in error.stderr:
             log.info(line)
         return None
+    if uses_crlf and not clean:
+        # git writes its conflict markers with LF unless all three versions use CRLF, as an empty base doesn't.
+        merged = _CONFLICT_MARKER_LF.sub(rb'\1\r\n', merged)
+    return clean, merged
 
 
-def _merge_back(cf: ChangedFile, workspace_dir: str, temp_root: str) -> str | None:
+def _merge_back(cf: ChangedFile, workspace_dir: str, temp_root: str, uses_crlf: bool) -> str | None:
     """Merge cf's local change back into the workspace; the outcome it is reported under, None for none."""
     filepath = cf.filepath
     log.info(
@@ -318,7 +328,7 @@ def _merge_back(cf: ChangedFile, workspace_dir: str, temp_root: str) -> str | No
         return 'deleted-locally'
 
     result = None if cf.is_binary else _merged_or_refused(
-        filepath, cf.base_path or _empty_base(temp_root), cf.ours_path)
+        filepath, cf.base_path or _empty_base(temp_root), cf.ours_path, uses_crlf)
     if result is None:
         with open(cf.ours_path, 'rb') as f:
             _write_file(filepath, f.read())
@@ -331,7 +341,7 @@ def _merge_back(cf: ChangedFile, workspace_dir: str, temp_root: str) -> str | No
     return 'added-both' if cf.added_both else 'conflicts'
 
 
-def merge_changed_files(changed_files: list[ChangedFile], workspace_dir: str, temp_root: str,
+def merge_changed_files(changed_files: list[ChangedFile], workspace_dir: str, temp_root: str, uses_crlf: bool,
                         on_merged: OnMerged | None = None,
                         merged_before: list[tuple[str, str]] | None = None) -> None:
     """Merge local changes back into the workspace after syncing, calling on_merged with each file's path and the
@@ -345,7 +355,7 @@ def merge_changed_files(changed_files: list[ChangedFile], workspace_dir: str, te
 
     merged: list[tuple[str, str | None]] = [*(merged_before or [])]
     for cf in changed_files:
-        outcome = _merge_back(cf, workspace_dir, temp_root)
+        outcome = _merge_back(cf, workspace_dir, temp_root, uses_crlf)
         merged.append((cf.filepath, outcome))
         if on_merged is not None:
             on_merged(cf.filepath, outcome)
@@ -444,7 +454,7 @@ def _merge_intersync(change: IntersyncChange, workspace_dir: str, temp_root: str
             temp_root, rel_path, '.intersync.ours', ours)
         base_path = (_empty_base(temp_root) if base is None
                      else _stage_temp_content(temp_root, rel_path, '.intersync.base', base))
-        result = _merged_or_refused(filepath, base_path, ours_path)
+        result = _merged_or_refused(filepath, base_path, ours_path, uses_crlf)
     if result is None:
         _write_file(filepath, ours)
         return 'binary' if binary else 'unmerged'

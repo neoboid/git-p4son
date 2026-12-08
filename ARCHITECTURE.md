@@ -189,7 +189,8 @@ pytest option, such as `--require`, in `tests/conftest.py`.
 - **`sync_merge.py`** - Saves what a sync would overwrite and merges it back: `prepare_writable_files` sorts the files
   p4 would touch that are writable or changed by a commit other than a sync (read-only after `writable off`), into
   tracked and ignored ones, stages the locally modified ones, and `merge_changed_files` merges those local changes back
-  after the sync, one file at a time (`_merge_back`), telling `on_merged` after each, with an interrupted run's outcomes
+  after the sync, one file at a time (`_merge_back`), with conflict markers in the workspace's line endings, telling
+  `on_merged` after each, with an interrupted run's outcomes
   (`merged_before`) reported beside them, each file once, under its last outcome that leaves something to look at, else
   its last, as a later clean merge carries an earlier one's conflict markers along (`_by_outcome`);
   `stage_changed_files` stages a local change (`ChangedFileRef`) from the pre-sync commit and its base, for a pass and

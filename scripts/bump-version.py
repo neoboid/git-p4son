@@ -14,6 +14,7 @@ Workflow, run from an up-to-date main:
 """
 
 import argparse
+import importlib.util
 import re
 import shlex
 import shutil
@@ -133,7 +134,10 @@ def require_integration_tools():
 def require_passing(path, what):
     """Exit unless the pytest suite in path passes."""
     print(f'Running the {what}...', flush=True)
-    result = subprocess.run([sys.executable, '-m', 'pytest', path, '-q'],
+    # In parallel where pytest-xdist is installed, as CLAUDE.md runs them.
+    parallel = (['-n', 'auto', '--maxprocesses', '8']
+                if importlib.util.find_spec('xdist') else [])
+    result = subprocess.run([sys.executable, '-m', 'pytest', path, '-q', *parallel],
                             cwd=ROOT)
     if result.returncode != 0:
         print(f'Error: the {what} failed. Fix them before releasing.',

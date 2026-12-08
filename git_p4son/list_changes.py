@@ -5,7 +5,7 @@ from .backend import Backend
 from .description import number_commits
 from .git import get_commit_subjects_since
 from .jobs import Result, job, ok
-from .log import plural
+from .log import log, plural
 
 
 @job('Listing changes')
@@ -14,8 +14,7 @@ def _list_changes(base_branch: str, workspace_dir: str, backend: Backend) -> Res
         base_branch, workspace_dir, backend.revision)
     if not subjects:
         return ok('No changes found')
-    # The list is the command's result, which --porcelain leaves alone.
-    print('\n'.join(number_commits(subjects)))
+    log.result(number_commits(subjects))
     return ok(f'Found {plural(len(subjects), "change")}')
 
 

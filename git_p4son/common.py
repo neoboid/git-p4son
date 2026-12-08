@@ -304,13 +304,26 @@ def _show_command(command: list[str]) -> None:
 
 
 def run_interactive(command: list[str], cwd: str = '.', env: dict[str, str] | None = None) -> RunResult[list[str]]:
-    """Run a command on the terminal, its output shown as it is written and its prompts answered there.
+    """Run a command on the terminal, its output shown as written and its prompts answered there, or logged as events.
 
     The result holds no output, only the return code."""
     _show_command(command)
     start = time.monotonic()
-    returncode = subprocess.run(
-        command, cwd=cwd, env=_command_env(cwd, env)).returncode
+    if log.terminal.child_output_as_events:
+        # No stdin, as nobody answers a question here: a tool that asks gets the end of input rather than waiting.
+        with subprocess.Popen(command, cwd=cwd, env=_command_env(cwd, env), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, text=True, encoding='utf-8', errors='replace') as process:
+            assert process.stdout is not None
+            try:
+                for line in process.stdout:
+                    log.output(line.rstrip('\r\n'))
+            except BaseException:
+                process.kill()
+                raise
+        returncode = process.returncode
+    else:
+        returncode = subprocess.run(
+            command, cwd=cwd, env=_command_env(cwd, env)).returncode
     elapsed = timedelta(seconds=time.monotonic() - start)
     log.command_result(returncode, [], [], elapsed)
     return RunResult(returncode, [], [], elapsed=elapsed)

@@ -7,6 +7,7 @@ from importlib.resources import files
 from . import CONFIG_DIR
 from .git import get_workspace_dir
 from .jobs import Result, job, ok
+from .log import log
 
 _SKILL_NAME = 'git-p4son'
 SKILL_OVERRIDE_FILE = 'skill-override.md'
@@ -73,11 +74,12 @@ def skill_override_text(workspace_dir: str | None) -> str | None:
 
 def skill_show_command(args: argparse.Namespace) -> int:
     """Execute the 'skill show' command."""
-    print(_skill_text('git-p4son.md'), end='')
+    text = _skill_text('git-p4son.md')
     override = skill_override_text(get_workspace_dir())
     if override:
-        print(f'\n## Overrides for this workspace\n\n'
-              f'From `{CONFIG_DIR}/{SKILL_OVERRIDE_FILE}`. Where they '
-              f'contradict the instructions above, these win.\n\n'
-              f'{override.rstrip()}')
+        text += (f'\n## Overrides for this workspace\n\n'
+                 f'From `{CONFIG_DIR}/{SKILL_OVERRIDE_FILE}`. Where they '
+                 f'contradict the instructions above, these win.\n\n'
+                 f'{override.rstrip()}')
+    log.result(text.removesuffix('\n').split('\n'))
     return 0

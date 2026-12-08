@@ -74,7 +74,9 @@ class TestSkillShow(WorkspaceTestCase):
         return out.getvalue()
 
     def _write_override(self, text):
-        self.write_file(os.path.join('.git-p4son', 'skill-override.md'), text)
+        path = self.write_file(os.path.join('.git-p4son', 'skill-override.md'))
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
 
     def test_prints_instructions(self):
         out = self._show(self.ws)
@@ -88,6 +90,11 @@ class TestSkillShow(WorkspaceTestCase):
         self.assertIn('## Overrides for this workspace', out)
         self.assertTrue(out.endswith('Do the local thing.\n'))
         self.assertLess(out.index('## Syncing'), out.index('### Local rule'))
+
+    def test_prints_the_overrides_as_written(self):
+        self._write_override('One line\u2028still the same\x0cline\n')
+        self.assertTrue(self._show(self.ws).endswith(
+            'One line\u2028still the same\x0cline\n'))
 
     def test_skips_blank_overrides(self):
         self._write_override('\n  \n')

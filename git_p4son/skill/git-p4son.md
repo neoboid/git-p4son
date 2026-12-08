@@ -336,7 +336,7 @@ touches Perforce.
 
 `--output json` (before the command) prints a JSON object per event instead, for when you parse the output: each
 step's `job_start` and `job_end`, its status and message, and the failure in the last `job_end`. A command's result
-still prints as plain lines among them, as `--porcelain` prints it, so take only the lines starting with `{` as
+is a `result` event, its `lines` as `--porcelain` prints them, and a review tool's own output comes as `output`
 events. Prefer `--porcelain` alone where a command has it.
 
 ## When something refuses

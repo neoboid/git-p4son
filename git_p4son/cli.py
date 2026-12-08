@@ -699,10 +699,8 @@ def completion_command(args: argparse.Namespace) -> int:
     filename = _COMPLETION_FILES[args.shell][args.jj]
     completions_dir = files('git_p4son') / 'completions'
 
-    if args.dirname:
-        print(completions_dir)
-    else:
-        print(completions_dir / filename)
+    log.result(
+        [str(completions_dir if args.dirname else completions_dir / filename)])
 
     return 0
 

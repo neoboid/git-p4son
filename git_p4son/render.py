@@ -91,6 +91,7 @@ class TerminalRenderer:
     def __init__(self, tree: bool = False) -> None:
         self.tree = tree
         self.verbose = False
+        self.child_output_as_events = False
         self._heading_count = 0
         self._command_line_open = False
         self._spinner_thread: threading.Thread | None = None
@@ -142,6 +143,9 @@ class TerminalRenderer:
         elif event.kind == 'info':
             for line in data['text'].splitlines() or ['']:
                 print(pad + line)
+        elif event.kind == 'result':
+            for line in data['lines']:
+                print(line)
         elif event.kind == 'output':
             if data['stderr']:
                 sys.stdout.flush()
@@ -386,6 +390,8 @@ class Frontend(Protocol):
     """What the log needs of the terminal's renderer, beside handling events."""
     verbose: bool
     _spinner_thread: threading.Thread | None
+    # Whether a command run on the terminal logs its output as events, rather than writing to the terminal.
+    child_output_as_events: bool
 
     def handle(self, event: Event) -> None: ...
     def answer(self, question: Question, depth: int) -> str | None: ...
@@ -399,6 +405,7 @@ class JsonLinesRenderer:
     def __init__(self) -> None:
         self.verbose = False
         self._spinner_thread: threading.Thread | None = None
+        self.child_output_as_events = True
 
     def handle(self, event: Event) -> None:
         if event.quiet or event.kind == 'violation' or event.kind == 'stdin' and not self.verbose:

@@ -114,6 +114,10 @@ class Log:
         """Log an informational line."""
         self.tree.emit('info', self.quiet_mode, text=text)
 
+    def result(self, lines: list[str]) -> None:
+        """Log the command's result, such as `list-changes`' list, which even quiet output prints, unindented."""
+        self.tree.emit('result', False, lines=lines)
+
     def output(self, line: str, stderr: bool = False) -> None:
         """Log a line of a child process's output as is."""
         self.tree.emit('output', self.quiet_mode, line=line, stderr=stderr)

@@ -488,6 +488,10 @@ class TestPrepareWritableFiles(unittest.TestCase):
         self.assertEqual(result.ignored, [])
 
 
+# A conflict with no base in a CRLF workspace, where p4's version holds an LF line, which stays as it is.
+CRLF_CONFLICT = b'<<<<<<< Perforce\r\np4 lf\np4\r\n=======\r\nmine\r\n>>>>>>> local\r\n'
+
+
 class TestMergeIntersyncChanges(unittest.TestCase):
     """Each change made while a sync was interrupted, applied onto the file as it now stands."""
 
@@ -568,6 +572,12 @@ class TestMergeIntersyncChanges(unittest.TestCase):
         self.merge('a.txt', b'a\nmine\n', b'a\n', uses_crlf=True)
         self.assertEqual(self.disk('a.txt'), b'top\r\na\r\nmine\r\n')
 
+    def test_conflict_markers_take_the_workspace_s_line_endings_with_no_base(self):
+        self.disk('a.txt', b'p4 lf\np4\r\n')
+        self.merge('a.txt', b'mine\n', None, uses_crlf=True)
+        self.assertEqual((self.disk('a.txt'), self.heard),
+                         (CRLF_CONFLICT, ['conflicts']))
+
     def test_no_change_is_left_alone(self):
         self.disk('a.txt', b'theirs\n')
         self.merge('a.txt', b'same\n', b'same\n')
@@ -627,7 +637,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                     filepath=filepath, base_commit='sync456',
                     ours_path=self._stage('.ours', b'local version'),
                     base_path=self._stage('.base', b'sync content'))],
-                workspace, self.temp_root)
+                workspace, self.temp_root, uses_crlf=False)
 
             with open(filepath, 'rb') as f:
                 self.assertEqual(f.read(), b'merged content')
@@ -649,7 +659,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                     ours_path=self._stage('.ours', b'user binary content'),
                     base_path=self._stage('.base', b'sync binary content'),
                     is_binary=True)],
-                workspace, self.temp_root)
+                workspace, self.temp_root, uses_crlf=False)
 
             with open(filepath, 'rb') as f:
                 self.assertEqual(f.read(), b'user binary content')
@@ -669,12 +679,30 @@ class TestMergeChangedFiles(unittest.TestCase):
                         filepath=filepath, base_commit='sync456',
                         ours_path=self._stage('.ours', b'mine\n'),
                         base_path=self._stage('.base', b'base\n'))],
-                    workspace, self.temp_root, lambda path, outcome: heard.append(outcome))
+                    workspace, self.temp_root, uses_crlf=False, on_merged=lambda path, outcome: heard.append(outcome))
 
             with open(filepath, 'rb') as f:
                 self.assertEqual(f.read(), b'mine\n')
             self.assertEqual(heard, ['unmerged'])
             self.assertIn('Cannot merge binary files', out.getvalue())
+
+    def test_conflict_markers_take_the_workspace_s_line_endings_with_no_base(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            filepath = os.path.join(workspace, 'a.txt')
+            with open(filepath, 'wb') as f:
+                f.write(b'p4 lf\np4\r\n')
+            heard = []
+
+            with captured_output():
+                merge_changed_files(
+                    [ChangedFile(filepath=filepath, base_commit=None,
+                                 ours_path=self._stage('.ours', b'mine\r\n'), base_path=None)],
+                    workspace, self.temp_root, uses_crlf=True,
+                    on_merged=lambda path, outcome: heard.append(outcome))
+
+            with open(filepath, 'rb') as f:
+                self.assertEqual(f.read(), CRLF_CONFLICT)
+            self.assertEqual(heard, ['conflicts'])
 
     def test_on_merged_hears_of_each_file_once_it_is_merged_back(self):
         with tempfile.TemporaryDirectory() as workspace:
@@ -693,7 +721,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                 merge_changed_files(
                     [ChangedFile(binary, 'sync456', self._stage('.ours', b'user binary content'), None, is_binary=True),
                      ChangedFile(gone, 'sync456', self._stage('.ours', b'local'), None)],
-                    workspace, self.temp_root, on_merged)
+                    workspace, self.temp_root, uses_crlf=False, on_merged=on_merged)
             self.assertEqual(
                 heard, [(binary, 'binary', b'user binary content'),
                         (gone, 'deleted-upstream', b'user binary content')])
@@ -710,7 +738,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                 merge_changed_files(
                     [ChangedFile(binary, 'sync456', self._stage(
                         '.ours', b'user binary content'), None, is_binary=True)],
-                    workspace, self.temp_root, merged_before=[(earlier, 'conflicts')])
+                    workspace, self.temp_root, uses_crlf=False, merged_before=[(earlier, 'conflicts')])
             self.assertIn('1 file merged with conflicts', out.getvalue())
             self.assertIn('merged.txt', out.getvalue())
             self.assertIn('1 binary file has local changes', out.getvalue())
@@ -728,7 +756,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                 merge_changed_files(
                     [ChangedFile(binary, 'sync456', self._stage(
                         '.ours', b'user binary content'), None, is_binary=True)],
-                    workspace, self.temp_root)
+                    workspace, self.temp_root, uses_crlf=False)
             self.assertIn('Content/image.png: base = sync456\n',
                           out.getvalue())
             self.assertIn(
@@ -746,7 +774,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                     filepath=filepath, base_commit='sync456',
                     ours_path=self._stage('.ours', b'modified locally'),
                     base_path=self._stage('.base', b'original from sync'))],
-                workspace, self.temp_root)
+                workspace, self.temp_root, uses_crlf=False)
 
             self.assertFalse(os.path.exists(filepath))
 
@@ -763,7 +791,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                     filepath=filepath, base_commit='sync456',
                     ours_path=self._stage('.ours', content),
                     base_path=self._stage('.base', content))],
-                workspace, self.temp_root)
+                workspace, self.temp_root, uses_crlf=False)
 
             self.assertFalse(os.path.exists(filepath))
 
@@ -780,7 +808,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                              ours_path=self._stage(
                                  '.ours', b'local version\n'),
                              base_path=None, added_both=True)],
-                workspace, self.temp_root)
+                workspace, self.temp_root, uses_crlf=False)
 
             with open(filepath, 'rb') as f:
                 merged = f.read()
@@ -802,7 +830,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                              ours_path=self._stage(
                                  '.ours', b'same content\n'),
                              base_path=None, added_both=True)],
-                workspace, self.temp_root)
+                workspace, self.temp_root, uses_crlf=False)
 
             with open(filepath, 'rb') as f:
                 self.assertEqual(f.read(), b'same content\n')
@@ -824,7 +852,7 @@ class TestMergeChangedFiles(unittest.TestCase):
             merge_changed_files(
                 [ChangedFile(filepath=filepath, base_commit='intro789',
                              ours_path=ours_path, base_path=base_path)],
-                workspace, self.temp_root)
+                workspace, self.temp_root, uses_crlf=False)
 
             mock_merge.assert_called_once_with(
                 filepath, base_path, ours_path, ('Perforce', 'base', 'local'))
@@ -851,7 +879,7 @@ class TestMergeChangedFiles(unittest.TestCase):
                                 ours_path=self._stage('.ours_b', b'B'),
                                 base_path=None),
                 ],
-                workspace, self.temp_root)
+                workspace, self.temp_root, uses_crlf=False)
 
             # Both calls used the same empty base path.
             base_paths = [call.args[1] for call in mock_merge.call_args_list]
@@ -874,7 +902,7 @@ class TestMergeDeletedLocally(unittest.TestCase):
                 f.write('from perforce')
             merge_changed_files(
                 [ChangedFile(filepath=path, base_commit='abc', ours_path=None,
-                             base_path=None)], ws, temp_root)
+                             base_path=None)], ws, temp_root, uses_crlf=False)
             with open(path) as f:
                 self.assertEqual(f.read(), 'from perforce')
         self.assertIn('[warn] 1 file deleted locally but modified in Perforce\n',

@@ -17,6 +17,8 @@
   stray byte added at each line ending
 - Resuming an interrupted sync clears a `utf16` file p4 was partway through writing, as it does a text one, rather
   than keeping the half-written file as a change of yours
+- In a workspace with CRLF line endings, the conflict markers `sync` writes into a file it merges back end in CRLF
+  too, rather than LF where the file had no earlier version
 
 ## 0.15.1
 

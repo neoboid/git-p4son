@@ -289,8 +289,8 @@ def end_sync(preps: list[WritableSyncFileSet], ctx: SyncContext,
     by_path = {workspace_path(
         cf.filepath, workspace_dir): cf for cf in changed}
     changed_files = sorted(by_path.values(), key=lambda cf: cf.filepath)
-    merge_changed_files(changed_files, workspace_dir,
-                        ctx.temp_root, ctx.recorder.merged, merged_before)
+    merge_changed_files(changed_files, workspace_dir, ctx.temp_root, ctx.settings.uses_crlf,
+                        ctx.recorder.merged, merged_before)
     merge_intersync_changes(intersync, workspace_dir, ctx.temp_root, ctx.settings.uses_crlf,
                             ctx.recorder.intersync_merged, intersync_before)
 

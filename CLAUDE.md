@@ -127,8 +127,8 @@ these together, with a CHANGELOG note:
 
 - Version bump commits should use the format: `Release git-p4son vX.Y.Z`. Releases go through a pull request, as `main`
   requires one. From an up-to-date `main`, `scripts/bump-version.py` (`patch|minor|major`) runs the unit tests and the
-  integration scenarios, refusing where they can't run, such as on Windows or without `p4d`, `p4` or `jj`, and bumps the
-  version and the changelog; `--finalize` commits them on a `release-vX.Y.Z` branch and opens the pull request; once it
+  integration scenarios, refusing where they can't run, such as without `p4d`, `p4` or `jj`, and bumps the version and
+  the changelog; `--finalize` commits them on a `release-vX.Y.Z` branch and opens the pull request; once it
   is merged, `--publish` tags the merged commit on `main`, which starts the PyPI publish, and creates the GitHub
   release.
 - Never commit plan/analysis markdown files (e.g. `release-notes.md`, `default-message.md`) together with the

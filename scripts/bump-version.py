@@ -27,14 +27,13 @@ INIT_PY = ROOT / 'git_p4son' / '__init__.py'
 CHANGELOG = ROOT / 'CHANGELOG.md'
 
 VERSION_RE = re.compile(r'(\d+)\.(\d+)\.(\d+)')
-# The integration scenarios run git-p4son against these, on macOS and Linux
-# only for now (#389).
+# The integration scenarios run git-p4son against these.
 INTEGRATION_TOOLS = ('p4d', 'p4', 'git', 'jj')
 
 
 def read_version(path, pattern):
     """Read a version string from a file matching the given pattern."""
-    text = path.read_text()
+    text = path.read_text(encoding='utf-8')
     m = re.search(pattern, text)
     if not m:
         print(f'Error: could not find version in {path}', file=sys.stderr)
@@ -62,18 +61,24 @@ def bump(version, part):
         return major, minor, patch + 1
 
 
+def write_text(path, text):
+    """Write text to path as UTF-8 with LF line endings, as the repo stores it, whatever git's core.autocrlf."""
+    path.write_text(text, encoding='utf-8', newline='\n')
+
+
 def replace_in_file(path, old, new):
     """Replace a string in a file."""
-    text = path.read_text()
+    text = path.read_text(encoding='utf-8')
     if old not in text:
         print(f'Error: could not find "{old}" in {path}', file=sys.stderr)
         sys.exit(1)
-    path.write_text(text.replace(old, new, 1))
+    write_text(path, text.replace(old, new, 1))
 
 
 def run(cmd, input=None):
     """Run a command and exit on failure."""
-    result = subprocess.run(cmd, capture_output=True, text=True, input=input)
+    result = subprocess.run(cmd, capture_output=True,
+                            text=True, encoding='utf-8', input=input)
     if result.returncode != 0:
         print(f'Error running: {" ".join(cmd)}', file=sys.stderr)
         if result.stderr:
@@ -88,7 +93,7 @@ UNRELEASED_RE = re.compile(r'^## Unreleased\n(.*?)(?=^## |\Z)',
 
 def unreleased_entries():
     """Return the entries under "## Unreleased" in CHANGELOG.md."""
-    m = UNRELEASED_RE.search(CHANGELOG.read_text())
+    m = UNRELEASED_RE.search(CHANGELOG.read_text(encoding='utf-8'))
     if not m or not m.group(1).strip():
         print(f'Error: no entries under "## Unreleased" in {CHANGELOG}. '
               'Describe the changes there first.', file=sys.stderr)
@@ -99,13 +104,13 @@ def unreleased_entries():
 def update_changelog(version):
     """Move the Unreleased entries in CHANGELOG.md under a new heading."""
     text = re.sub(r'^## Unreleased\n+', f'## Unreleased\n\n## {version}\n\n',
-                  CHANGELOG.read_text(), count=1, flags=re.MULTILINE)
-    CHANGELOG.write_text(text)
+                  CHANGELOG.read_text(encoding='utf-8'), count=1, flags=re.MULTILINE)
+    write_text(CHANGELOG, text)
 
 
 def changelog_section(version, text=None):
     """Return the CHANGELOG.md section for a version, without its heading, from text or else the file."""
-    text = CHANGELOG.read_text() if text is None else text
+    text = CHANGELOG.read_text(encoding='utf-8') if text is None else text
     m = re.search(rf'^## {re.escape(version)}\n(.*?)(?=^## |\Z)', text,
                   re.MULTILINE | re.DOTALL)
     if not m or not m.group(1).strip():
@@ -117,10 +122,6 @@ def changelog_section(version, text=None):
 
 def require_integration_tools():
     """Exit unless the integration scenarios can run here."""
-    if sys.platform == 'win32':
-        print('Error: the integration scenarios run on macOS and Linux only '
-              'for now (#389). Release from one of those.', file=sys.stderr)
-        sys.exit(1)
     missing = [tool for tool in INTEGRATION_TOOLS if not shutil.which(tool)]
     if missing:
         print('Error: the integration scenarios need these on PATH: '
@@ -204,7 +205,7 @@ def run_steps(steps):
     """Run (message when done, command, stdin, command to show) steps; on a failure, list the rest to run by hand."""
     for i, (done, cmd, stdin, _) in enumerate(steps):
         result = subprocess.run(cmd, capture_output=True, text=True,
-                                input=stdin)
+                                encoding='utf-8', input=stdin)
         if result.returncode != 0:
             print(f'Error running: {shlex.join(cmd)}', file=sys.stderr)
             if result.stderr:

@@ -485,7 +485,8 @@ and the log file, decide how it looks. The flow is job -> `log` call -> event in
   error lines, info lines, command lines with a spinner and their results, child process output and
   elapsed times, each an event in the current job. `set_output` picks the terminal's renderer, a `Frontend`, and
   `cli` opens the log file (`log.file_log`), or discards it when `core.log` is false. `log.quiet()` scopes quiet mode,
-  which silences the terminal, to a block; the log file still gets the events, marked quiet. `plural` formats counts.
+  which silences the terminal, to a block; the log file still gets the events, marked quiet. `result` logs a command's
+  result as an event, which quiet output still prints, unindented. `plural` formats counts.
 
 - **`render.py`** - The sinks. `TerminalRenderer` draws the events flat, as git-p4son always has, a job that started
   others getting a second heading for its result, or as a tree indented by depth (`--output tree`), with a spinner on an
@@ -493,7 +494,9 @@ and the log file, decide how it looks. The flow is job -> `log` call -> event in
   and every warning, or, on stderr, the failure, with what was done before it, the job stack and the items each job
   attached, the error and the advice under `Next:`. Writes to stderr flush stdout first, so merged streams keep their
   order. `JsonLinesRenderer` (`--output json`) writes each event as a JSON object, leaving out what commands printed
-  and, unless verbose, their stdin, and answers no question, so an agent answers up front by the question's key.
+  and, unless verbose, their stdin, and answers no question, so an agent answers up front by the question's key. Its
+  `child_output_as_events` has a command run on the terminal, such as a review tool, log its output as `output`
+  events, so stdout holds only events.
   `FileLog` writes every event, quiet ones and up to the last 500 lines of each command's output and stdin included, to
   `.git-p4son/logs/<time>-<pid>-<command>.jsonl`, holding the events until the workspace is known, dropping them when
   the run has no log file, and keeping the newest 50 files.

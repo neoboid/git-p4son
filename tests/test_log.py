@@ -121,6 +121,39 @@ class TestJsonOutput(unittest.TestCase):
                          'stderr' in end), (0, False, False))
 
 
+class TestResult(unittest.TestCase):
+    """A command's result: printed as is in text and tree output, quiet or not, and an event of its own in json."""
+
+    def printed(self, mode, quiet=False):
+        self.addCleanup(log.set_output, 'text')
+        log.set_output(mode)
+
+        def body():
+            log.result(['1. First', '2. Second'])
+            return ok('Found 2 changes')
+        with contextlib.redirect_stdout(io.StringIO()) as out, log.quiet(quiet):
+            run_job('Listing changes', body)
+        return out.getvalue()
+
+    def test_text_and_tree_print_the_lines_unindented(self):
+        for mode in ('text', 'tree'):
+            with self.subTest(mode=mode):
+                self.assertIn('\n1. First\n2. Second\n', self.printed(mode))
+
+    def test_quiet_output_keeps_only_the_result(self):
+        self.assertEqual(self.printed('text', quiet=True),
+                         '1. First\n2. Second\n')
+
+    def test_json_sends_it_as_an_event(self):
+        for quiet in (False, True):
+            with self.subTest(quiet=quiet):
+                records = [json.loads(line)
+                           for line in self.printed('json', quiet).splitlines()]
+                [result] = [record for record in records
+                            if record['kind'] == 'result']
+                self.assertEqual(result['lines'], ['1. First', '2. Second'])
+
+
 class TestFileLog(unittest.TestCase):
     def event(self, kind, **data):
         return Event(kind, 1, None, 0, False, 0.0, data)

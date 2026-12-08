@@ -30,7 +30,8 @@ python -m pytest tests/ -n auto --maxprocesses 8
 ```
 
 The tests run the jobs in strict mode (`tests/__init__.py`), which raises on a job that breaks a rule of the job
-tree, where a real run only records it (see Code Style).
+tree, where a real run only records it (see Code Style), and fail a test that ends with a job still running
+(`tests/conftest.py`).
 
 The tests are isolated in temporary directories, so they run in parallel with `pytest-xdist`; without it, drop the `-n`
 options. The jj tests are skipped when `jj` is not on `PATH`, and the completion tests when their shell is not, unless

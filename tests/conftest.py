@@ -1,5 +1,10 @@
-"""pytest's options for the tests."""
+"""pytest's options and checks for the tests."""
 
+from collections.abc import Iterator
+
+import pytest
+
+from git_p4son import events
 from tests import helpers
 
 
@@ -12,3 +17,14 @@ def pytest_addoption(parser):
 def pytest_configure(config):
     # Before collection imports the test modules, whose classes ask helpers what is required.
     helpers.REQUIRED.update(config.getoption('require') or ())
+
+
+@pytest.fixture(autouse=True)
+def no_job_left_running() -> Iterator[None]:
+    """Fail a test that ends with a job still running, which the next test's jobs would start under."""
+    yield
+    node = events.current.get()
+    events.current.set(None)
+    if node is not None:
+        pytest.fail(
+            f'The test ended with the job "{node.title}" still running')

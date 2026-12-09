@@ -36,7 +36,8 @@ root it creates back to the open defaults of earlier versions, so scenarios log 
     as `content_and_source`, which changes content and source together.
 - **A scenario's server:** a copy of the seed's root, run in rsh mode. Each p4 command starts p4d on the root, so no
   daemon runs and no port is taken. A scenario may submit to its copy freely: `workspace.upstream.submit(...)`
-  submits as a second user, and adds the changelist to `workspace.changes`. Windows uses rsh too, though a p4 command
+  submits as a second user, and adds the changelist to `workspace.changes`; `workspace.upstream.pending(...)` makes
+  an empty pending changelist of that user's. Windows uses rsh too, though a p4 command
   costs about 180-200 ms there against 44-52 ms with a daemon (#396): a scenario runs about 23 p4 commands, so rsh
   costs about 20-25 s of a 3.5-minute parallel run, and a daemon per scenario would spend a fifth of that starting and
   stopping, and need a port each.

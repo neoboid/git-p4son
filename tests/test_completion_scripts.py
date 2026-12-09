@@ -55,9 +55,9 @@ class HookTestCase(WorkspaceTestCase):
                 '[aliases]\n' + ''.join(f'{name} = {definition}\n' for name, definition in aliases.items()))
 
     def run_shell(self, command):
-        """Run command, a list, in the workspace with the stub first on PATH; returns its output lines."""
+        """Run command, a list, in the workspace with the stub first on PATH; returns its UTF-8 output lines."""
         result = subprocess.run(command, cwd=self.ws,
-                                env=self.env, capture_output=True, text=True)
+                                env=self.env, capture_output=True, encoding='utf-8', errors='replace')
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.splitlines()
 
@@ -197,8 +197,10 @@ class TestPowerShellHook(HookTestCase):
         self.write_file('complete.ps1', '\n'.join([
             self.SETUPS[setup], *[f". '{hook}'"] * sourced, *then,
             f"$line = '{line}'",
-            '(TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches | '
-            'ForEach-Object { $_.CompletionText }']))
+            '$found = (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches',
+            # Written in UTF-8, whatever the console's encoding, for the test to read.
+            '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+            '$found | ForEach-Object { $_.CompletionText }']))
         return self.run_shell(['pwsh', '-NoProfile', '-NonInteractive', '-File', script])
 
     def test_completes_the_words_after_p4son_through_git_p4son(self):
@@ -231,6 +233,17 @@ class TestPowerShellHook(HookTestCase):
         for word in ('gs', 'l', 'log'):
             self.complete(f'jj {word} sy')
         self.assertEqual(self.asked(), ['complete -- sy'] * len(RUN_GIT_P4SON))
+
+    # A console that decodes native output in another encoding than UTF-8, as Windows' does.
+    LATIN1_CONSOLE = '[Console]::OutputEncoding = [Text.Encoding]::Latin1'
+
+    def test_reads_git_p4son_s_utf_8_on_a_console_in_another_encoding(self):
+        with open(os.path.join(self.ws, 'candidates.txt'), 'w', encoding='utf-8') as f:
+            f.write('sync-\u00e5\u00e4\u00f6\tSync \U0001f680\n')
+        for line in ('git-p4son sy', 'jj p4son sy'):
+            with self.subTest(line=line):
+                self.assertEqual(self.complete(line, then=[self.LATIN1_CONSOLE]), [
+                                 'sync-\u00e5\u00e4\u00f6'])
 
     def test_an_unreadable_completer_table_leaves_jj_s_completer_in_place(self):
         """Should PowerShell's internals change, the hook warns and stays out, rather than leave jj without one."""

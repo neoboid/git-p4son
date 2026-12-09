@@ -14,6 +14,19 @@
 function _GitP4sonCompleter {
     param($wordToComplete, $commandAst, $cursorPosition, $p4sonArgs)
 
+    # git-p4son and git write UTF-8 to a pipe; PowerShell decodes it with the console's encoding.
+    $savedEncoding = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    try {
+        return _GitP4sonCandidates $wordToComplete $p4sonArgs
+    } finally {
+        [Console]::OutputEncoding = $savedEncoding
+    }
+}
+
+function _GitP4sonCandidates {
+    param($wordToComplete, $p4sonArgs)
+
     # Ensure the word being completed is the last element
     if ($p4sonArgs.Count -eq 0 -or $p4sonArgs[-1] -ne $wordToComplete) {
         $p4sonArgs += $wordToComplete

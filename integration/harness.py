@@ -150,6 +150,11 @@ class Run:
                                               for file in item.get('files', [])]
         return listed
 
+    @property
+    def result(self) -> list[str]:
+        """The lines of the command's result, such as alias show's changelist."""
+        return [line for event in self.events if event['kind'] == 'result' for line in event['lines']]
+
     def commands(self, program: str) -> list[str]:
         """The command lines the run ran program with."""
         lines = [event['line'].strip()
@@ -409,13 +414,7 @@ class DepotBuilder:
                     path, ''), []).append(str(file))
         edited = [str(file) for file in files.values() if file.exists()]
         self._p4_files(['edit'], edited)
-        for path, content in write.items():
-            file = files[path]
-            file.parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(content, bytes):
-                file.write_bytes(content)
-            else:
-                file.write_text(content, encoding='utf-8', newline='\n')
+        _write_files(self.ws, write)
         for filetype, paths in added.items():
             self._p4_files(
                 ['add', *(['-t', filetype] if filetype else [])], paths)
@@ -535,6 +534,51 @@ class Workspace:
             if step.startswith(('git ', 'jj ')) and not step.startswith(('git p4son', 'jj p4son')):
                 self.run(*shlex.split(step, posix=not WINDOWS))
 
+    def commit(self, message: str, write: dict[str, str | bytes] | None = None, delete: list[str] | None = None,
+               rename: dict[str, str] | None = None, branch: str = 'feature') -> None:
+        """Commit a change as the user would, with files written, deleted and renamed by path in the workspace: on
+        git on branch, made from main when on it, and on jj as a change on top."""
+        if self.backend == 'git' and self.git('branch', '--show-current').stdout.strip() == 'main':
+            self.git('switch', '-c', branch)
+        for path in [*(write or {}), *(delete or [])]:
+            if (self.dir / path).exists():
+                make_writable(self.dir / path)
+        _write_files(self.dir, write or {})
+        for path in delete or []:
+            (self.dir / path).unlink()
+        for old, new in (rename or {}).items():
+            (self.dir / new).parent.mkdir(parents=True, exist_ok=True)
+            (self.dir / old).rename(self.dir / new)
+        if self.backend == 'jj':
+            self.jj('commit', '-m', message)
+        else:
+            self.git('add', '-A')
+            self.git('commit', '-m', message)
+
+    def pending(self) -> list[int]:
+        """The workspace's pending changelists, newest first."""
+        return [int(record['change']) for record in ztag(
+            self.p4('-ztag', 'changes', '-s', 'pending', '-c', self.env['P4CLIENT']).stdout)]
+
+    def opened(self, change: int) -> dict[str, str]:
+        """The depot files open in the pending changelist, each with its action."""
+        return {record['depotFile']: record['action']
+                for record in ztag(self.p4('-ztag', 'opened', '-c', str(change)).stdout)}
+
+    def description(self, change: int) -> str:
+        """The changelist's description, its lines as the spec holds them, without their tab."""
+        # A spec field's lines follow its name, each indented with a tab, until a blank line.
+        lines = self.p4('change', '-o', str(change)).stdout.splitlines()
+        start = lines.index('Description:') + 1
+        end = next((i for i in range(start, len(lines))
+                   if not lines[i].startswith('\t')), len(lines))
+        return '\n'.join(line[1:] for line in lines[start:end])
+
+    def shelved(self, change: int) -> list[str]:
+        """The depot files shelved in the pending changelist, sorted."""
+        return sorted(record['depotFile'] for record in ztag(
+            self.p4('-ztag', 'files', f'//...@={change}').stdout))
+
     def types(self, path: str) -> dict[str, str]:
         """The head type of each depot file under path, such as //depot/proj/...@3."""
         return {record['depotFile']: record['headType']
@@ -598,6 +642,22 @@ class Workspace:
         if self.backend == 'jj':
             assert self.jj(
                 'diff', '--summary').stdout == '', "jj's working change has changes"
+
+
+def _write_files(root: Path, write: dict[str, str | bytes]) -> None:
+    """Write each file under root by relative path, text with LF line endings, making its folders."""
+    for path, content in write.items():
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            file.write_bytes(content)
+        else:
+            file.write_text(content, encoding='utf-8', newline='\n')
+
+
+def make_writable(file: Path) -> None:
+    """Make file writable, as p4 syncs files read-only."""
+    file.chmod(file.stat().st_mode | stat.S_IWUSR)
 
 
 def _read_tree(root: Path, skip: tuple[str, ...] = ()) -> dict[str, bytes]:

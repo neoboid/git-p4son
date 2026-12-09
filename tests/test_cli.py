@@ -5,6 +5,9 @@ import io
 import json
 import os
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -706,6 +709,32 @@ class TestJsonResult(GitRepoTestCase):
             with self.subTest(argv=argv):
                 [lines] = self.results(*argv)
                 self.assertTrue(check(lines), lines)
+
+
+_CTRL_BREAK_SCRIPT = """import time
+from git_p4son.cli import _interrupt_on_ctrl_break
+_interrupt_on_ctrl_break()
+print('ready', flush=True)
+try:
+    # Short sleeps, as on Windows a Ctrl-Break, unlike a Ctrl-C, doesn't end one early.
+    for _ in range(300):
+        time.sleep(0.1)
+except KeyboardInterrupt:
+    print('interrupted')
+"""
+
+
+@unittest.skipUnless(sys.platform == 'win32', "Ctrl-Break is a Windows console's")
+class TestCtrlBreak(unittest.TestCase):
+    def test_a_ctrl_break_interrupts_a_run_as_a_ctrl_c_does(self):
+        if sys.platform == 'win32':
+            process = subprocess.Popen([sys.executable, '-c', _CTRL_BREAK_SCRIPT], stdout=subprocess.PIPE, text=True,
+                                       creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+            assert process.stdout is not None
+            self.assertEqual(process.stdout.readline().strip(), 'ready')
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+            out, _ = process.communicate(timeout=30)
+            self.assertEqual(out.strip(), 'interrupted')
 
 
 class TestRedirectedOutput(GitRepoTestCase):

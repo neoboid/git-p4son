@@ -476,9 +476,9 @@ the sync if git tracks them. The sync itself works as described above.
 
 #### Resuming an interrupted sync
 
-A sync that stops partway, from a Ctrl-C, a file p4 couldn't replace, a crash or a kill, leaves the workspace partly
-synced. It keeps what it has left to do in `.git-p4son/sync-progress.toml`, and you stay on the sync branch with the
-files as Perforce left them. Run a plain `git p4son sync` to finish it:
+A sync that stops partway, from a Ctrl-C (or a Ctrl-Break on Windows), a file p4 couldn't replace, a crash or a kill,
+leaves the workspace partly synced. It keeps what it has left to do in `.git-p4son/sync-progress.toml`, and you stay on
+the sync branch with the files as Perforce left them. Run a plain `git p4son sync` to finish it:
 
 ```
 # Resuming the interrupted sync: 2 changelists left, to CL 103

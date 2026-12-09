@@ -12,7 +12,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -426,6 +426,15 @@ class DepotBuilder:
                                  for r in ztag(out) if 'submittedChange' in r))
         return self.changes[name]
 
+    def pending(self, description: str) -> int:
+        """Create an empty pending changelist with description, one line, on this builder's client; its number."""
+        spec = run(['p4', 'change', '-o'], self.ws,
+                   self.env).stdout.replace('<enter description here>', description)
+        out = run(['p4', 'change', '-i'], self.ws, self.env, input=spec).stdout
+        created = re.search(r'Change (\d+) created', out)
+        assert created, out
+        return int(created[1])
+
 
 @dataclass
 class Seed:
@@ -534,7 +543,7 @@ class Workspace:
             if step.startswith(('git ', 'jj ')) and not step.startswith(('git p4son', 'jj p4son')):
                 self.run(*shlex.split(step, posix=not WINDOWS))
 
-    def commit(self, message: str, write: dict[str, str | bytes] | None = None, delete: list[str] | None = None,
+    def commit(self, message: str, write: Mapping[str, str | bytes] | None = None, delete: list[str] | None = None,
                rename: dict[str, str] | None = None, branch: str = 'feature') -> None:
         """Commit a change as the user would, with files written, deleted and renamed by path in the workspace: on
         git on branch, made from main when on it, and on jj as a change on top."""
@@ -644,7 +653,7 @@ class Workspace:
                 'diff', '--summary').stdout == '', "jj's working change has changes"
 
 
-def _write_files(root: Path, write: dict[str, str | bytes]) -> None:
+def _write_files(root: Path, write: Mapping[str, str | bytes]) -> None:
     """Write each file under root by relative path, text with LF line endings, making its folders."""
     for path, content in write.items():
         file = root / path

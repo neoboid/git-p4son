@@ -226,3 +226,30 @@ def test_a_blocking_process_refuses_a_sync_and_ignore_blocking_processes_goes_on
     assert workspace.files() == workspace.depot_files(upstream)
     assert workspace.last_synced() == upstream
     workspace.assert_clean()
+
+
+def test_sync_interrupted_by_ctrl_c_keeps_its_progress_and_finishes_on_a_plain_sync(workspace: Workspace) -> None:
+    initial, deletes = workspace.changes['initial'], workspace.changes['deletes']
+    workspace.start_at(initial)
+    before = workspace.depot_files(initial)
+    progress = workspace.dir / '.git-p4son' / 'sync-progress.toml'
+    workspace.interrupt_next_p4_sync(after=2, ctrl_c=True)
+
+    interrupted = workspace.p4son('sync', str(deletes), check=False)
+
+    assert progress.exists()
+    partly = workspace.files()
+    assert len({path for path in before.keys() | partly.keys()
+               if before.get(path) != partly.get(path)}) == 2
+    assert workspace.last_synced() == initial
+    assert interrupted.failure is not None
+    stopped = interrupted.job(interrupted.failure['stack'][-1]['title'])
+    assert stopped['error_type'] == 'KeyboardInterrupt'
+
+    resumed = workspace.p4son('sync')
+
+    assert workspace.files() == workspace.depot_files(deletes)
+    assert workspace.sync_commits() == [deletes, initial]
+    assert not progress.exists()
+    workspace.assert_clean()
+    assert resumed.job('Resuming the interrupted sync')['status'] == 'ok'

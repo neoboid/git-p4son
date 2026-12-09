@@ -1,6 +1,7 @@
 """Main CLI entry point for git-p4son."""
 
 import argparse
+import io
 import os
 import sys
 from importlib.resources import files
@@ -895,7 +896,18 @@ def _report(error: BaseException) -> None:
         log.error('\n'.join([*report['error'], *report['advice']]))
 
 
+def _write_redirected_output_in_utf_8() -> None:
+    """Write output to a pipe or file in UTF-8, unless PYTHONIOENCODING names another, replacing what it lacks."""
+    keep_encoding = bool(os.environ.get(
+        'PYTHONIOENCODING', '').partition(':')[0])
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(
+                encoding=None if keep_encoding or stream.isatty() else 'utf-8', errors='replace')
+
+
 def main() -> int:
+    _write_redirected_output_in_utf_8()
     # Handle 'complete' before argparse to avoid flag/word conflicts
     if len(sys.argv) >= 2 and sys.argv[1] == 'complete':
         words = sys.argv[2:]

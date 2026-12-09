@@ -240,7 +240,8 @@ def run(args: list[str], cwd: Path, env: dict[str, str], input: str | None = Non
     return done
 
 
-# A review tool or hook that records each run as a JSON line: its arguments, folder and, when asked, an answer it read.
+# A review tool, hook or sync target that records each run as a JSON line: its arguments, folder and, when asked, an
+# answer it read; it prints output, or a line naming its arguments.
 _RECORDER = """import json, os, sys
 answer = None
 if {ask}:
@@ -250,7 +251,8 @@ if {ask}:
         answer = 'end of input'
 with open({record!r}, 'a', encoding='utf-8') as f:
     f.write(json.dumps({{'argv': sys.argv[1:], 'cwd': os.getcwd(), 'answer': answer}}) + '\\n')
-print('recorded', *sys.argv[1:])
+output = {output!r}
+print(output if output is not None else ' '.join(['recorded', *sys.argv[1:]]))
 sys.exit({exit_code})
 """
 
@@ -626,11 +628,12 @@ class Workspace:
                 lines += ['', header, *keys]
         config.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
-    def recorder(self, name: str, exit_code: int = 0, ask: bool = False) -> list[str]:
-        """The command line of a _RECORDER script for recorded(name); called again, it rewrites it, keeping the runs."""
+    def recorder(self, name: str, exit_code: int = 0, ask: bool = False, output: str | None = None) -> list[str]:
+        """The command line of a _RECORDER script for recorded(name), printing output if given; called again, it
+        rewrites it, keeping the runs."""
         script = self.scratch / f'{name}.py'
-        script.write_text(_RECORDER.format(record=str(self.scratch / f'{name}.jsonl'), exit_code=exit_code, ask=ask),
-                          encoding='utf-8')
+        script.write_text(_RECORDER.format(record=str(self.scratch / f'{name}.jsonl'), exit_code=exit_code, ask=ask,
+                                           output=output), encoding='utf-8')
         return [sys.executable, str(script)]
 
     def recorded(self, name: str) -> list[dict[str, Any]]:

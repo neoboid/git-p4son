@@ -111,9 +111,9 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
 - `write_config(toml)` adds a setting no git-p4son command makes, such as a review tool's table, to
   `.git-p4son/config.toml`: keys of a table it already has, such as `[sync]`, go in under that table's header.
   `recorder(name)` gives the command line of an outside tool, such as a review tool or a hook: a script that records
-  each run, its arguments, folder and, with `ask=True`, the answer it read to a question, for `recorded(name)`, prints
-  a line and exits with `exit_code`. Calling it again for `name` rewrites the script, such as to make a failing tool
-  work, and keeps the record.
+  each run, its arguments, folder and, with `ask=True`, the answer it read to a question, for `recorded(name)`, prints a
+  line, or `output` if given, such as a sync target's changelist, and exits with `exit_code`. Calling it again for
+  `name` rewrites the script, such as to make a failing tool work, and keeps the record.
 - `interrupt_next_p4_sync(after=N)` puts a stand-in `p4` ahead of the real one: the next plain `p4 sync` syncs only
   N files and fails, as a sync killed partway would, and every other command, and every later sync, goes through.
   With `skip=N` it lets N plain syncs through first, such as a catch-up pass before the one to interrupt.

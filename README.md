@@ -1229,6 +1229,10 @@ tool's, as `output` events; a review tool gets no input. JSON output asks no que
 result, such as `list-changes`' list or `alias show`'s changelist, is a `result` event, its `lines` as `--porcelain`
 prints them, so every line is a JSON object.
 
+Output sent to a pipe or a file, as a script or an agent reads it, is written in UTF-8, whatever the platform's
+encoding, such as cp1252 on Windows, unless `PYTHONIOENCODING` names another. On a terminal, or in that encoding, a
+character it lacks prints as `?`.
+
 ### Log files
 
 Every run in a workspace also writes its events to a JSON lines file in `.git-p4son/logs/`, named by its start time,

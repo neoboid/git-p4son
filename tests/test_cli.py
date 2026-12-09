@@ -10,6 +10,7 @@ from unittest import mock
 
 from git_p4son.changelist_store import save_changelist_alias
 from git_p4son.cli import (
+    _write_redirected_output_in_utf_8,
     create_parser,
     main,
     run_command,
@@ -704,6 +705,56 @@ class TestJsonResult(GitRepoTestCase):
             with self.subTest(argv=argv):
                 [lines] = self.results(*argv)
                 self.assertTrue(check(lines), lines)
+
+
+class TestRedirectedOutput(GitRepoTestCase):
+    """Output redirected in an encoding that lacks a character, as Windows' cp1252, is written in UTF-8."""
+
+    def build_workspace(self):
+        super().build_workspace()
+        for subject in ('Initial', 'Ship it \U0001f680'):
+            self.commit(subject)
+
+    def main_into(self, *argv, **environ):
+        out = io.TextIOWrapper(io.BytesIO(), encoding='cp1252')
+        with mock.patch.dict(os.environ), mock.patch('sys.argv', ['git-p4son', *argv]), \
+                mock.patch('sys.stdout', out), \
+                mock.patch('sys.stderr', io.StringIO()), \
+                mock.patch('git_p4son.cli.get_workspace_dir', return_value=self.ws):
+            os.environ.pop('PYTHONIOENCODING', None)
+            os.environ.update(environ)
+            rc = main()
+            out.flush()
+        return rc, out.buffer.getvalue()
+
+    def test_a_result_outside_the_encoding_is_written_in_utf_8(self):
+        rc, written = self.main_into('list-changes', '-b', 'HEAD~1')
+        self.assertEqual(rc, 0)
+        self.assertIn('1. Ship it \U0001f680'.encode(), written)
+
+    def test_pythonioencoding_keeps_its_encoding_and_gets_a_replacement_for_what_it_lacks(self):
+        rc, written = self.main_into(
+            'list-changes', '-b', 'HEAD~1', PYTHONIOENCODING='cp1252')
+        self.assertEqual(rc, 0)
+        self.assertIn(b'1. Ship it ?', written)
+
+    def test_pythonioencoding_with_only_an_error_handler_still_writes_utf_8(self):
+        rc, written = self.main_into(
+            'list-changes', '-b', 'HEAD~1', PYTHONIOENCODING=':replace')
+        self.assertEqual(rc, 0)
+        self.assertIn('1. Ship it \U0001f680'.encode(), written)
+
+    def test_a_terminal_keeps_its_encoding_and_gets_a_replacement_for_what_it_lacks(self):
+        class Terminal(io.BytesIO):
+            def isatty(self):
+                return True
+        out = io.TextIOWrapper(Terminal(), encoding='cp1252')
+        with mock.patch('sys.stdout', out), mock.patch('sys.stderr', io.StringIO()):
+            _write_redirected_output_in_utf_8()
+        out.write('Ship it \U0001f680 \u00e5')
+        out.flush()
+        self.assertEqual(out.buffer.getvalue(),
+                         'Ship it ? \u00e5'.encode('cp1252'))
 
 
 class TestOutputMode(WorkspaceTestCase):

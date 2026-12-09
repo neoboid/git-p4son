@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Output sent to a pipe or a file is UTF-8, so a commit subject with an emoji no longer fails on Windows
 - `--output tree` shows the steps nested, `--output json` writes JSON lines for agents; `core.output` sets the default
 - `--output json` writes a command's result, such as `list-changes`' list, as a `result` event, so every line is JSON
 - Each run writes its steps and commands to a log file in `.git-p4son/logs`, unless `core.log` is false

@@ -525,12 +525,15 @@ class Workspace:
     def start_at(self, change: int) -> None:
         """Set the workspace up at change as the README does: sync it, init, the commands init lists, sync change."""
         self.p4('sync', f'//...@{change}')
-        done = self.init(
-            jj_colocate='yes') if self.backend == 'jj' else self.init()
-        for step in done.listed('Next steps'):
+        self.run_next_steps(
+            self.init(jj_colocate='yes' if self.backend == 'jj' else ''))
+        self.p4son('sync', str(change))
+
+    def run_next_steps(self, init: Run) -> None:
+        """Run the git and jj commands init listed under Next steps, as the user would, leaving out git-p4son's."""
+        for step in init.listed('Next steps'):
             if step.startswith(('git ', 'jj ')) and not step.startswith(('git p4son', 'jj p4son')):
                 self.run(*shlex.split(step, posix=not WINDOWS))
-        self.p4son('sync', str(change))
 
     def types(self, path: str) -> dict[str, str]:
         """The head type of each depot file under path, such as //depot/proj/...@3."""

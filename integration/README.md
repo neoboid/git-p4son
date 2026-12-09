@@ -84,7 +84,8 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
 - `start_at(change)` syncs the workspace to `change`, runs `init`, runs the git and jj commands `init` lists under
   Next steps, and syncs `change`, as the README's setup does. A scenario about `init` itself does those steps on its
   own, answering with `init(jj_colocate='yes', ...)`: each answer is named by its question's key, with `_` for `-`,
-  and passed with `--answer`, and the rest take their defaults.
+  and passed with `--answer`, and the rest take their defaults. `run_next_steps(done)` then runs the git and jj
+  commands an `init` listed.
 - `p4son(...)` runs `git p4son` or `jj p4son`. `git(...)`, `jj(...)` and `p4(...)` run those in the workspace.
 - A `p4son` or `init` run, as `Run`, carries the events of the log file it wrote in `.git-p4son/logs`. Check
   git-p4son's side of the outcome on them, never on the wording of its output: `job(title)` gives the end of the job

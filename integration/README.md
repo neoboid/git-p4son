@@ -99,11 +99,12 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   `description(change)` and `shelved(change)` read the pending changelists `new` and `update` make from p4, and a
   run's `result` is its command's result, such as `alias show`'s changelist; a listing such as `alias list`'s is
   items, read with `listed`.
-- `files()`, `depot_files(change)`, `have()`, `tracked()`, `sync_commits()`, `last_synced()`, `changed()` and
-  `assert_clean()` read the outcome the same way on both backends. `files()` gives the workspace's files and
-  `depot_files(change)` the files a plain `p4 sync` of its view writes at `change`, both as bytes. Compare files
-  against the depot, and spell out contents only where they are the point, as `local_text('...\n')`: a text file
-  has the platform's line endings, as p4 writes it under `LineEnd: local` and `write_text` writes a scenario's edit.
+- `files()`, `depot_files(change)`, `have()`, `tracked()`, `sync_commits()`, `last_synced()`, `cherry_picks()`,
+  `on_sync_tip()`, `changed()` and `assert_clean()` read the outcome the same way on both backends. `files()` gives
+  the workspace's files and `depot_files(change)` the files a plain `p4 sync` of its view writes at `change`, both as
+  bytes. Compare files against the depot, and spell out contents only where they are the point, as
+  `local_text('...\n')`: a text file has the platform's line endings, as p4 writes it under `LineEnd: local` and
+  `write_text` writes a scenario's edit.
 - The seed's `.gitignore` is an allowlist, `GITIGNORE` in `seed.py`: a file outside its `!` lines syncs but stays
   untracked, and `files()`, `changed()` and `assert_clean()` can't tell. A scenario that adds a new top-level file or
   folder adds a `!` line for it there, or asserts on `tracked()` when being ignored is the point.
@@ -114,6 +115,7 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   script, such as to make a failing tool work, and keeps the record.
 - `interrupt_next_p4_sync(after=N)` puts a stand-in `p4` ahead of the real one: the next plain `p4 sync` syncs only
   N files and fails, as a sync killed partway would, and every other command, and every later sync, goes through.
+  With `skip=N` it lets N plain syncs through first, such as a catch-up pass before the one to interrupt.
   With `kill=True` it kills git-p4son instead of failing, so git-p4son's own failure handling never runs. Call it
   again to interrupt the plain `p4 sync` after that call too, such as the one an interrupted `sync --abort` runs.
   On Windows the stand-in is a launcher `p4.exe`, as pip makes for a console script, and the kill gives git-p4son

@@ -109,10 +109,11 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   untracked, and `files()`, `changed()` and `assert_clean()` can't tell. A scenario that adds a new top-level file or
   folder adds a `!` line for it there, or asserts on `tracked()` when being ignored is the point.
 - `write_config(toml)` adds a setting no git-p4son command makes, such as a review tool's table, to
-  `.git-p4son/config.toml`. `recorder(name)` gives the command line of an outside tool, such as a review tool or a
-  hook: a script that records each run, its arguments, folder and, with `ask=True`, the answer it read to a
-  question, for `recorded(name)`, prints a line and exits with `exit_code`. Calling it again for `name` rewrites the
-  script, such as to make a failing tool work, and keeps the record.
+  `.git-p4son/config.toml`: keys of a table it already has, such as `[sync]`, go in under that table's header.
+  `recorder(name)` gives the command line of an outside tool, such as a review tool or a hook: a script that records
+  each run, its arguments, folder and, with `ask=True`, the answer it read to a question, for `recorded(name)`, prints
+  a line and exits with `exit_code`. Calling it again for `name` rewrites the script, such as to make a failing tool
+  work, and keeps the record.
 - `interrupt_next_p4_sync(after=N)` puts a stand-in `p4` ahead of the real one: the next plain `p4 sync` syncs only
   N files and fails, as a sync killed partway would, and every other command, and every later sync, goes through.
   With `skip=N` it lets N plain syncs through first, such as a catch-up pass before the one to interrupt.
@@ -120,6 +121,15 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   again to interrupt the plain `p4 sync` after that call too, such as the one an interrupted `sync --abort` runs.
   On Windows the stand-in is a launcher `p4.exe`, as pip makes for a console script, and the kill gives git-p4son
   the exit code `WINDOWS_KILLED`, as Windows has no signals for git or jj to report.
+
+- `hold_file(path, process=...)` runs a process of that name holding the file open, as an editor holds an asset,
+  until `release_files()`, which the fixture also calls when the scenario ends. On Windows it holds the file sharing
+  only reads, so p4 can't replace it, and `tasklist` lists it for `[sync] blocking-processes`. On macOS an open file
+  doesn't stop p4, so it stands in by making the file's folder immutable, which stops p4 writing any file there: hold
+  a file whose folder the sync changes nothing else in, unless that's the point. The process is a copy of `sleep`
+  there, which `ps` lists by name. Linux has no stand-in. `ps` and `tasklist` list every process on the
+  machine, so a scenario expecting no blocking process can see another scenario's, such as its run on the other
+  backend.
 
 A failing scenario's report gives its directory, which pytest keeps for the last three runs, and every command it
 ran, with its output and, for a `p4son` run, its log file.

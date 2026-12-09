@@ -176,3 +176,53 @@ def test_sync_killed_partway_finishes_on_a_plain_sync(workspace: Workspace) -> N
     )[0] == workspace.changes['content_and_source']
     assert not progress.exists()
     workspace.assert_clean()
+
+
+def test_a_file_p4_cannot_replace_stops_the_sync_and_a_plain_sync_finishes_it_once_released(
+        workspace: Workspace) -> None:
+    deletes = workspace.changes['deletes']
+    workspace.start_at(deletes)
+    upstream = workspace.upstream.submit('guide', 'Edit the guide and the readme', write={
+        'proj/docs/guide.txt': 'Guided\n', 'proj/readme.txt': 'A project, reworded\n'})
+    synced = workspace.depot_files(upstream)
+    guide = workspace.files()['docs/guide.txt']
+    workspace.hold_file('docs/guide.txt')
+
+    stopped = workspace.p4son('sync', check=False)
+
+    assert stopped.failure is not None
+    assert workspace.files()['docs/guide.txt'] == guide
+    assert workspace.files()['readme.txt'] == synced['readme.txt']
+    assert workspace.last_synced() == deletes
+    assert (workspace.dir / '.git-p4son' / 'sync-progress.toml').exists()
+
+    workspace.release_files()
+    resumed = workspace.p4son('sync')
+
+    assert workspace.files() == synced
+    assert workspace.last_synced() == upstream
+    workspace.assert_clean()
+    assert resumed.job('Resuming the interrupted sync')['status'] == 'ok'
+
+
+def test_a_blocking_process_refuses_a_sync_and_ignore_blocking_processes_goes_on(workspace: Workspace) -> None:
+    deletes = workspace.changes['deletes']
+    workspace.start_at(deletes)
+    upstream = workspace.upstream.submit('readme', 'Reword the readme', write={
+        'proj/readme.txt': 'A project, reworded\n'})
+    workspace.write_config('[sync]\nblocking-processes = ["HeldEditor"]\n')
+    workspace.hold_file('docs/guide.txt', process='HeldEditor')
+    before = workspace.files()
+
+    refused = workspace.p4son('sync', check=False)
+
+    assert refused.failure is not None
+    assert refused.listed('Running') == ['HeldEditor']
+    assert workspace.files() == before
+    assert workspace.last_synced() == deletes
+
+    workspace.p4son('sync', '--ignore-blocking-processes')
+
+    assert workspace.files() == workspace.depot_files(upstream)
+    assert workspace.last_synced() == upstream
+    workspace.assert_clean()

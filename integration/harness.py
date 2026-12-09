@@ -1,6 +1,7 @@
 """Run git-p4son from the outside: a seed p4d built once, a server of its own per scenario, and workspaces in it."""
 
 import contextlib
+import ctypes
 import importlib
 import json
 import os
@@ -11,6 +12,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -222,6 +224,45 @@ with open({record!r}, 'a', encoding='utf-8') as f:
 print('recorded', *sys.argv[1:])
 sys.exit({exit_code})
 """
+
+
+# Holds a file open sharing only reads, as an editor holds an asset, so that nothing can replace or delete it on
+# Windows; it writes its process id to ready once it holds the file.
+_HOLDER = """import ctypes, os, sys, time
+from ctypes import wintypes
+kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+kernel32.CreateFileW.restype = wintypes.HANDLE
+kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                 wintypes.DWORD, wintypes.HANDLE]
+GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL = 0x80000000, 1, 3, 0x80
+handle = kernel32.CreateFileW({path!r}, GENERIC_READ, FILE_SHARE_READ, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                              None)
+if handle == wintypes.HANDLE(-1).value:
+    sys.exit(ctypes.get_last_error())
+with open({ready!r} + '.tmp', 'w') as f:
+    f.write(str(os.getpid()))
+os.replace({ready!r} + '.tmp', {ready!r})
+time.sleep(3600)
+"""
+
+
+def _end(pid: int) -> None:
+    """Terminate the process pid and wait for it to end, as TerminateProcess only starts its end."""
+    if sys.platform == 'win32':
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = [
+            ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        kernel32.WaitForSingleObject.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        synchronize, terminate = 0x00100000, 0x0001
+        process = kernel32.OpenProcess(synchronize | terminate, False, pid)
+        if process:
+            kernel32.TerminateProcess(process, 1)
+            kernel32.WaitForSingleObject(process, 10_000)
+            kernel32.CloseHandle(process)
 
 
 def local_text(text: str) -> bytes:
@@ -481,6 +522,7 @@ class Workspace:
     runs: list[Run] = field(default_factory=list)
     interrupts: int = 0
     real_p4: str = ''
+    held: contextlib.ExitStack = field(default_factory=contextlib.ExitStack)
 
     @cached_property
     def upstream(self) -> DepotBuilder:
@@ -523,10 +565,18 @@ class Workspace:
         return self.run('jj', *args)
 
     def write_config(self, toml: str) -> None:
-        """Add toml to the workspace's .git-p4son/config.toml, for a setting no git-p4son command makes."""
+        """Add toml's tables to the workspace's .git-p4son/config.toml, for a setting no git-p4son command makes: the
+        keys of a table the file has go in under its header, and other tables at the end."""
         config = self.dir / '.git-p4son' / 'config.toml'
-        with config.open('a', encoding='utf-8') as f:
-            f.write(f'\n{toml}')
+        lines = config.read_text(encoding='utf-8').splitlines()
+        for table in re.split(r'\n(?=\[)', toml.strip()):
+            header, *keys = table.splitlines()
+            if header in lines:
+                at = lines.index(header) + 1
+                lines[at:at] = keys
+            else:
+                lines += ['', header, *keys]
+        config.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
     def recorder(self, name: str, exit_code: int = 0, ask: bool = False) -> list[str]:
         """The command line of a _RECORDER script for recorded(name); called again, it rewrites it, keeping the runs."""
@@ -541,6 +591,45 @@ class Workspace:
         if not record.exists():
             return []
         return [json.loads(line) for line in record.read_text(encoding='utf-8').splitlines()]
+
+    def hold_file(self, path: str, process: str = 'FileHolder') -> None:
+        """Run a process named process, as a running editor would, holding the file at path open until release_files.
+
+        On Windows it holds the file sharing only reads, so p4 can't replace it. On macOS an open file is replaced
+        anyway, so it stands in by making the file's folder immutable, which stops p4 writing any file there."""
+        held = self.dir / path
+        root = self.scratch / 'holders'
+        root.mkdir(exist_ok=True)
+        folder = Path(tempfile.mkdtemp(prefix=process, dir=root))
+        if sys.platform == 'win32':
+            ready = folder / 'ready'
+            _write_launcher(folder, process, _HOLDER.format(
+                path=str(held), ready=str(ready)))
+            holder = subprocess.Popen([str(folder / f'{process}.exe')])
+            self.held.callback(holder.wait)
+            self.held.callback(holder.kill)
+
+            def end_child() -> None:
+                # The launcher's Python child holds the file, and may outlive the launcher.
+                self.held.callback(_end, int(ready.read_text()))
+            _retry(end_child, 10,
+                   lambda: f'{process} never held {path}, exit {holder.poll()}')
+        elif sys.platform == 'darwin':
+            program = folder / process
+            shutil.copy('/bin/sleep', program)
+            with held.open('rb') as stdin:
+                holder = subprocess.Popen([str(program), '3600'], stdin=stdin)
+            self.held.callback(holder.wait)
+            self.held.callback(holder.kill)
+            os.chflags(held.parent, stat.UF_IMMUTABLE)
+            self.held.callback(os.chflags, held.parent, 0)
+        else:
+            raise NotImplementedError(
+                f'hold_file has no stand-in on {sys.platform}')
+
+    def release_files(self) -> None:
+        """End the processes hold_file started, and undo its stand-in."""
+        self.held.close()
 
     def interrupt_next_p4_sync(self, after: int, kill: bool = False, skip: int = 0) -> None:
         """Make the next plain p4 sync, not a preview or a file list, sync only after files and then fail, or with

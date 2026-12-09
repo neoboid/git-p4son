@@ -85,7 +85,10 @@ def workspace(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathF
     server = seed.server.copy(scenario / 'root')
     env = server.open_client(ws, base_env(
         scenario / 'home', [bin_dir]), USER, 'ws', seed_history.PROJECT)
-    yield Workspace(ws, env, request.param, server, seed_history.PROJECT, dict(seed.changes), scenario)
+    workspace = Workspace(ws, env, request.param, server,
+                          seed_history.PROJECT, dict(seed.changes), scenario)
+    yield workspace
+    workspace.release_files()
     check_released(server.root)
     if request.node.stash.get(_PASSED, False):
         remove_scenario(scenario)

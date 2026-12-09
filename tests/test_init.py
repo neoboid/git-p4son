@@ -18,11 +18,12 @@ from git_p4son.init import (
     _configure_split_users,
     _configure_sync_branch,
     _configure_writable_mode,
+    _next_steps,
     init_command,
     _setup_gitignore,
 )
 from git_p4son.perforce import P4ClientSpec
-from git_p4son.jobs import given_answers
+from git_p4son.jobs import given_answers, ok, run_job
 from git_p4son.questions import yes_no
 from git_p4son.sync_split_users import get_split_users, set_split_users
 from git_p4son.writable import is_writable_mode, set_writable_mode
@@ -561,6 +562,15 @@ class TestConfigureJj(GitRepoTestCase):
         for step in jj.colocate_steps(self.ws):
             run_jj(self.ws, *shlex.split(step)[1:])
         self.assert_untracked_by_jj('Src/Thirdparty', 'lib.c')
+
+    def test_the_steps_to_colocate_by_hand_are_worked_out_in_a_job_of_their_own(self):
+        """Init's job starts jobs, so it can't run the commands that work the steps out itself."""
+        def setting_up():
+            run_job('A step before', lambda: ok('Done'))
+            return ok('Set up', _next_steps(self.ws, True, True, False, False))
+        with captured_output():
+            steps = run_job('Setting up git-p4son', setting_up)
+        self.assertIn('git init --colocate', ' '.join(steps))
 
     def test_the_steps_to_colocate_by_hand_match_git_s_line_endings(self):
         self.git('config', 'core.autocrlf', 'input')

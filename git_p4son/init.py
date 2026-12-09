@@ -17,6 +17,7 @@ from .depot import (
     subdirectory_depot_root,
 )
 from .jobs import Job, Result, answer_given, ask, given_answers, job, ok, warn
+from .log import plural
 from .words import command, naming
 from .perforce import find_client_spec
 from .questions import Question, yes_no
@@ -248,6 +249,12 @@ def _make_initial_commit(cwd: str) -> Result[bool]:
     return ok('Committed .gitignore', True)
 
 
+@job('Working out the commands that colocate jj')
+def _colocate_steps(cwd: str) -> Result[list[str]]:
+    steps = jj.colocate_steps(cwd)
+    return ok(plural(len(steps), 'command'), steps)
+
+
 @job('Colocating jj')
 def _colocate(cwd: str) -> Result[None]:
     jj.colocate(cwd)
@@ -328,7 +335,7 @@ def _init_workspace(cwd: str) -> list[str]:
 def _next_steps(cwd: str, created: bool, colocate: bool, writable: bool, writable_changed: bool) -> list[str]:
     if created:
         return ['Review and edit .gitignore', 'git add .', 'git commit -m "Initial commit"',
-                *(jj.colocate_steps(cwd) if colocate else []
+                *(_colocate_steps(cwd) if colocate else []
                   ), f'{command()} sync',
                 *([f'{command()} writable apply'] if writable else [])]
     if writable_changed:

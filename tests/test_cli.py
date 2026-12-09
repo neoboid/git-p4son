@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -16,7 +17,7 @@ from git_p4son.cli import (
     run_command,
 )
 from git_p4son.common import CommandError, RunError
-from git_p4son.config import ConfigError
+from git_p4son.config import ConfigError, ensure_config_dir
 from git_p4son.git_backend import GitBackend
 from git_p4son.log import log
 from tests.helpers import FakeP4, GitRepoTestCase, WorkspaceTestCase, captured_output, start_patch
@@ -807,6 +808,54 @@ class TestLogFile(GitRepoTestCase):
         self.write_config('[core]\nlog = false\n')
         self.p4son('list-changes', '-b', 'HEAD')
         self.assertEqual(self.logs(), [])
+
+    def init(self, sets_up):
+        """Run init in the workspace, with a handler that sets the workspace up if sets_up and then fails; returns
+        the events of the log file it wrote."""
+        def handler(args):
+            if sets_up:
+                ensure_config_dir(self.ws)
+            raise CommandError('Stopped')
+        shutil.rmtree(os.path.join(self.ws, '.git-p4son'), ignore_errors=True)
+        cwd = os.getcwd()
+        os.chdir(self.ws)
+        self.addCleanup(os.chdir, cwd)
+        with mock.patch('git_p4son.cli.init_command', handler), captured_output():
+            with self.assertRaises(CommandError):
+                run_command(create_parser().parse_args(['init']))
+        log.file_log.close()
+        folder = os.path.join(self.ws, '.git-p4son', 'logs')
+        names = self.logs()
+        if not names:
+            return None
+        [name] = names
+        self.assertTrue(name.endswith('-init.jsonl'))
+        with open(os.path.join(folder, name), encoding='utf-8') as f:
+            return [json.loads(line) for line in f]
+
+    def test_init_writes_its_whole_run_to_a_log_file_once_it_has_set_the_workspace_up(self):
+        events = self.init(sets_up=True)
+        self.assertEqual((events[0]['kind'], events[0]
+                         ['title']), ('job_start', 'git p4son init'))
+        self.assertEqual((events[-1]['kind'], events[-1]
+                         ['job']), ('job_end', events[0]['job']))
+        self.assertEqual(events[-1]['failure']['error'], ['Stopped'])
+
+    def test_init_with_an_invalid_config_reports_its_own_failure_and_writes_no_log_file(self):
+        def handler(args):
+            self.write_config('[core\n')
+            raise CommandError('Stopped')
+        cwd = os.getcwd()
+        os.chdir(self.ws)
+        self.addCleanup(os.chdir, cwd)
+        with mock.patch('git_p4son.cli.init_command', handler), captured_output(), \
+                self.assertRaisesRegex(CommandError, '^Stopped$'):
+            run_command(create_parser().parse_args(['init']))
+        self.assertEqual(self.logs(), [])
+
+    def test_init_that_stops_before_setting_the_workspace_up_writes_none(self):
+        self.assertIsNone(self.init(sets_up=False))
+        self.assertFalse(os.path.isdir(os.path.join(self.ws, '.git-p4son')))
 
 
 if __name__ == '__main__':

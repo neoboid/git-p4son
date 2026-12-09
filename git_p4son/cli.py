@@ -27,7 +27,7 @@ from .init import init_command
 from .common import CommandError
 from .git import branch_name, get_workspace_dir
 from .jobs import Result, Workspace, failure_report, in_workspace, reported, job, ok, run_job, warn, workspace
-from .config import ensure_config_dir, get_choice, get_setting, is_set_up
+from .config import ConfigError, ensure_config_dir, get_choice, get_setting, is_set_up
 from .log import OUTPUT_MODES, OutputMode, log
 from .complete import run_complete
 from .skill import skill_install_command, skill_show_command
@@ -198,7 +198,8 @@ Examples:
         help='Answer a question up front, instead of at the prompt, by its key: depot-root, writable-mode, '
         'split-self, claude-skill, jj-colocate, jj-alias or sync-branch. Repeat for each. A value is an option, '
         'its first letter, or its number for a numbered choice; an empty value takes the default.')
-    init_parser.set_defaults(func=init_command, needs_workspace=False)
+    init_parser.set_defaults(
+        func=init_command, needs_workspace=False, log_once_set_up=True)
 
     sync_parser = subparsers.add_parser(
         'sync',
@@ -732,8 +733,18 @@ def _run_command(args: argparse.Namespace) -> int:
                            f'Use "git-p4son {args.command} -h" for help.')
 
     if not getattr(args, 'needs_workspace', True):
-        log.file_log.discard()
-        return _run_handler(args)
+        if not getattr(args, 'log_once_set_up', False):
+            log.file_log.discard()
+            return _run_handler(args)
+        try:
+            return _run_handler(args)
+        finally:
+            # The events kept so far go in, and the rest follow, the root job's end included. A config init left
+            # invalid leaves the run without a log file, rather than hiding init's own outcome.
+            try:
+                _open_log_file(args.invocation_dir, args.command)
+            except ConfigError:
+                log.file_log.discard()
 
     args.workspace_dir = find_workspace()
     _open_log_file(args.workspace_dir, args.command)

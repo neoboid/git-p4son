@@ -1,6 +1,8 @@
 """Checks of the harness's own readers, which every scenario's expectations come from."""
 
+import json
 import os
+import re
 import signal
 import socket
 import stat
@@ -8,11 +10,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from integration.harness import (USER, WINDOWS, WINDOWS_KILLED, Server, Workspace, base_env, check_room_for_jj,
-                                 check_released, local_text, remove_scenario, run, ztag)
+from integration import harness
+from integration.harness import (USER, WINDOWS, WINDOWS_KILLED, Run, Server, Workspace, _read_events, base_env,
+                                 check_room_for_jj, check_released, local_text, remove_scenario, run, ztag)
 
 
 def test_a_new_server_lets_anyone_in_and_shows_its_root(tmp_path: Path) -> None:
@@ -208,3 +212,92 @@ def test_a_root_a_p4d_still_holds_is_refused_by_name(tmp_path: Path) -> None:
     finally:
         p4d.kill()
         p4d.wait()
+
+
+def _events(*events: dict[str, Any]) -> list[dict[str, Any]]:
+    """events as a log file holds them, each with the fields every event has."""
+    return [{'parent': None, 'depth': 0, 't': 0.0, 'quiet': False, **event} for event in events]
+
+
+_A_RUN = _events(
+    {'kind': 'job_start', 'job': 1, 'title': 'git p4son sync', 'root': True},
+    {'kind': 'job_start', 'job': 2, 'parent': 1,
+        'title': 'Resuming the interrupted sync: 1 changelist left'},
+    {'kind': 'command', 'job': 2, 'line': ' p4 -L en sync //ws/...@3', 'truncate': True},
+    {'kind': 'command', 'job': 2, 'line': ' git add .', 'truncate': True},
+    {'kind': 'item', 'job': 2, 'item': {'shape': 'files', 'label': 'Files not synced (git-ignored and writable)',
+                                        'files': [{'path': 'Tools/Tool.dll', 'change': 'add'}]}, 'report': True},
+    {'kind': 'job_end', 'job': 2, 'parent': 1, 'status': 'ok', 'message': 'Done',
+     'report': [{'shape': 'items', 'label': 'Next steps', 'entries': ['git add .']}]},
+    {'kind': 'job_end', 'job': 1, 'status': 'error', 'message': '', 'failed_in': 2,
+     'failure': {'stack': [{'job': 2, 'title': 'Resuming', 'items': [
+         {'shape': 'items', 'label': 'Refused', 'entries': ['src/e.c']}]}],
+         'items': [], 'error': ['The folders above were made'], 'advice': ['Run "git p4son sync"']}})
+
+
+def test_a_run_finds_a_job_by_the_start_of_its_title() -> None:
+    done = Run(['git', 'p4son', 'sync'], 1, '', '', events=_A_RUN)
+
+    assert done.job('Resuming the interrupted sync')['message'] == 'Done'
+    with pytest.raises(AssertionError, match='0 jobs'):
+        done.job('Syncing')
+
+
+def test_a_run_lists_what_its_items_name_and_its_commands() -> None:
+    done = Run(['git', 'p4son', 'sync'], 1, '', '', events=_A_RUN)
+
+    assert done.listed('git-ignored and writable') == ['Tools/Tool.dll']
+    assert done.listed('Next steps') == ['git add .']
+    assert done.listed('Refused') == ['src/e.c']
+    assert done.listed('Nothing') == []
+    assert done.commands('p4') == ['p4 -L en sync //ws/...@3']
+    assert done.failure is not None and done.failure['error'] == [
+        'The folders above were made']
+    assert Run(['git', 'p4son', 'sync'], 0, '', '',
+               events=_A_RUN[:-1]).failure is None
+
+
+def test_a_log_file_s_events_leave_out_a_line_a_kill_cut_short() -> None:
+    text = ''.join(json.dumps(event) +
+                   '\n' for event in _A_RUN) + '{"kind": "comm'
+
+    assert _read_events(text) == _A_RUN
+
+
+def test_a_run_that_records_a_violation_fails_with_its_log(tmp_path: Path) -> None:
+    log = tmp_path / 'run.jsonl'
+    done = Run(['git', 'p4son', 'sync'], 0, '', '', log=log,
+               events=_events({'kind': 'violation', 'job': 2, 'text': 'ran a command and started a job'}))
+
+    assert f'log {log}' in str(done)
+    with pytest.raises(AssertionError, match=f'ran a command and started a job.*{re.escape(str(log))}'):
+        done.check_no_violation()
+
+
+def test_a_run_refuses_to_list_an_item_that_lists_nothing() -> None:
+    done = Run(['git', 'p4son', 'sync'], 0, '', '', events=_events(
+        {'kind': 'item', 'job': 1, 'item': {'shape': 'fact', 'label': 'Base', 'value': 'CL 1'}, 'report': False}))
+
+    with pytest.raises(AssertionError, match="'Base' is a fact"):
+        done.listed('Base')
+
+
+def test_a_p4son_run_reads_the_log_file_it_wrote(workspace: Workspace) -> None:
+    workspace.start_at(workspace.changes['initial'])
+
+    done = workspace.p4son('sync', str(workspace.changes['initial']))
+
+    assert done.log is not None and done.log.parent == workspace.dir / '.git-p4son' / 'logs'
+    assert done.job('Sync')['status'] == 'ok'
+    assert done.failure is None
+
+
+def test_a_p4son_run_that_records_a_violation_fails_with_its_log(workspace: Workspace,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace.start_at(workspace.changes['initial'])
+    violation = {'kind': 'violation', 'job': 1, 'parent': None,
+                 'depth': 0, 'quiet': False, 'text': 'broke a rule'}
+    monkeypatch.setattr(harness, '_read_events', lambda text: [violation])
+
+    with pytest.raises(AssertionError, match=r'broke a rule, in .*\.git-p4son.logs.*\.jsonl'):
+        workspace.p4son('update', '999999')

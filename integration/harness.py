@@ -1,6 +1,8 @@
 """Run git-p4son from the outside: a seed p4d built once, a server of its own per scenario, and workspaces in it."""
 
+import contextlib
 import importlib
+import json
 import os
 import re
 import shlex
@@ -37,10 +39,9 @@ CLIENT_FIELDS = {'Options': 'noallwrite noclobber nocompress unlocked nomodtime 
 SEED_USER = 'seeder'
 UPSTREAM_USER = 'upstream'
 USER = 'dev'
-# init's questions, in the order it asks them. Its Claude Code skill question is left out, as it is asked only when
-# the scenario's CLAUDE_CONFIG_DIR exists: a scenario that creates it must add the question here.
-INIT_QUESTIONS = ('depot_root', 'writable',
-                  'split_users', 'colocate', 'jj_alias')
+# The keys of init's questions, each answered up front with --answer.
+INIT_QUESTIONS = ('depot-root', 'writable-mode', 'split-self',
+                  'claude-skill', 'jj-colocate', 'jj-alias', 'sync-branch')
 _SYNC_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@(\d+)$')
 # The exit code the interrupting p4 kills git-p4son with on Windows, which has no signals: 128 + SIGKILL, as in sh.
 WINDOWS_KILLED = 137
@@ -105,15 +106,79 @@ sys.exit(1)
 
 @dataclass
 class Run:
-    """A finished command: its arguments, exit code and output."""
+    """A finished command: its arguments, exit code and output, and for a git-p4son run its events, from the log
+    file it wrote, or as init's --output json printed them."""
     args: list[str]
     returncode: int
     stdout: str
     stderr: str
+    log: Path | None = None
+    events: list[dict[str, Any]] = field(default_factory=list)
 
     def __str__(self) -> str:
-        return (f'$ {" ".join(self.args)}\nexit {self.returncode}\n'
+        return (f'$ {" ".join(self.args)}\nexit {self.returncode}\n' + (f'log {self.log}\n' if self.log else '') +
                 f'--- stdout\n{self.stdout}--- stderr\n{self.stderr}')
+
+    def job(self, title: str) -> dict[str, Any]:
+        """The end of the one job whose title starts with title: its status, message and data."""
+        ids = [event['job'] for event in self.events
+               if event['kind'] == 'job_start' and event['title'].startswith(title)]
+        assert len(
+            ids) == 1, f'{len(ids)} jobs titled {title!r} in {self.log or self.args}'
+        end = next(
+            (event for event in self.events if event['kind'] == 'job_end' and event['job'] == ids[0]), None)
+        assert end is not None, f'the job {title!r} never ended in {self.log or self.args}'
+        return end
+
+    def listed(self, label: str) -> list[str]:
+        """What the report items whose label holds label list, shown as the run went or in a result or failure."""
+        items = []
+        for event in self.events:
+            if event['kind'] == 'item':
+                items.append(event['item'])
+            elif event['kind'] == 'job_end':
+                items += event.get('report', [])
+                failure = event.get('failure')
+                if failure:
+                    items += failure['items'] + [item for job in failure['stack']
+                                                 for item in job['items']]
+        listed: list[str] = []
+        for item in (item for item in items if label in item['label']):
+            assert item['shape'] in (
+                'items', 'files'), f'{item["label"]!r} is a {item["shape"]}, which lists nothing'
+            listed += item.get('entries') or [file['path']
+                                              for file in item.get('files', [])]
+        return listed
+
+    def commands(self, program: str) -> list[str]:
+        """The command lines the run ran program with."""
+        lines = [event['line'].strip()
+                 for event in self.events if event['kind'] == 'command']
+        return [line for line in lines if line.split()[0] == program]
+
+    @property
+    def failure(self) -> dict[str, Any] | None:
+        """The run's failure record, from its root job's end: its job stack, items, error and advice."""
+        root = next((event['job'] for event in self.events if event['kind']
+                    == 'job_start' and event.get('root')), None)
+        return next((event.get('failure') for event in self.events
+                     if event['kind'] == 'job_end' and event['job'] == root), None)
+
+    def check_no_violation(self) -> None:
+        """Fail on a rule of the job tree the run broke."""
+        broken = [event['text']
+                  for event in self.events if event['kind'] == 'violation']
+        assert not broken, f'git-p4son broke the job tree: {"; ".join(broken)}, in {self.log or self.args}'
+
+
+def _read_events(text: str) -> list[dict[str, Any]]:
+    """The events of a log file, leaving out a last line a kill cut short."""
+    lines = text.splitlines()
+    events = [json.loads(line) for line in lines[:-1]]
+    if lines:
+        with contextlib.suppress(json.JSONDecodeError):
+            events.append(json.loads(lines[-1]))
+    return events
 
 
 class CommandFailed(AssertionError):
@@ -399,8 +464,20 @@ class Workspace:
         return done
 
     def p4son(self, *args: str, input: str | None = None, check: bool = True) -> Run:
-        """Run git-p4son as the backend's user would: git p4son, or jj p4son through init's alias."""
-        return self.run(self.backend, 'p4son', *args, input=input, check=check)
+        """Run git-p4son as the backend's user would: git p4son, or jj p4son through init's alias, with the events of
+        the log file it wrote; fails on a rule of the job tree it broke."""
+        logs = self.dir / '.git-p4son' / 'logs'
+        before = set(logs.glob('*.jsonl'))
+        done = self.run(self.backend, 'p4son', *args, input=input, check=False)
+        new = set(logs.glob('*.jsonl')) - before
+        assert len(new) <= 1, f'one run wrote {len(new)} log files'
+        if new:
+            done.log = new.pop()
+            done.events = _read_events(done.log.read_text(encoding='utf-8'))
+        done.check_no_violation()
+        if check and done.returncode != 0:
+            raise CommandFailed(str(done))
+        return done
 
     def p4(self, *args: str) -> Run:
         return self.run('p4', *args)
@@ -433,17 +510,23 @@ class Workspace:
             shim.chmod(0o755)
 
     def init(self, **answers: str) -> Run:
-        """Run git p4son init, answering the INIT_QUESTIONS named and taking the default for the rest."""
-        unknown = set(answers) - set(INIT_QUESTIONS)
+        """Run git p4son init with JSON output, answering the INIT_QUESTIONS named, with _ for -, and the default for
+        the rest."""
+        given = {key.replace('_', '-'): answer for key,
+                 answer in answers.items()}
+        unknown = set(given) - set(INIT_QUESTIONS)
         assert not unknown, f'init asks no {unknown}'
-        return self.run('git', 'p4son', 'init', input=''.join(f'{answers.get(q, "")}\n' for q in INIT_QUESTIONS))
+        done = self.run('git', 'p4son', '--output', 'json', 'init',
+                        *[f'--answer={key}={given.get(key, "")}' for key in INIT_QUESTIONS])
+        done.events = _read_events(done.stdout)
+        return done
 
     def start_at(self, change: int) -> None:
         """Set the workspace up at change as the README does: sync it, init, the commands init lists, sync change."""
         self.p4('sync', f'//...@{change}')
         done = self.init(
-            colocate='yes') if self.backend == 'jj' else self.init()
-        for step in _next_steps(done.stdout):
+            jj_colocate='yes') if self.backend == 'jj' else self.init()
+        for step in done.listed('Next steps'):
             if step.startswith(('git ', 'jj ')) and not step.startswith(('git p4son', 'jj p4son')):
                 self.run(*shlex.split(step, posix=not WINDOWS))
         self.p4son('sync', str(change))
@@ -517,19 +600,3 @@ def _read_tree(root: Path, skip: tuple[str, ...] = ()) -> dict[str, bytes]:
     """The files under root, outside its top-level folders named in skip, by relative path, with content."""
     return {file.relative_to(root).as_posix(): file.read_bytes() for file in root.rglob('*')
             if file.is_file() and file.relative_to(root).parts[0] not in skip}
-
-
-def _next_steps(output: str) -> list[str]:
-    """The lines init lists under Next steps."""
-    # Its report's Items section: a "Next steps:" line, then each step indented below it.
-    lines = output.splitlines()
-    heading = next((i for i, line in enumerate(lines)
-                   if line.strip() == 'Next steps:'), None)
-    assert heading is not None, 'init listed no Next steps'
-    depth = len(lines[heading]) - len(lines[heading].lstrip())
-    steps = []
-    for line in lines[heading + 1:]:
-        if len(line) - len(line.lstrip()) <= depth:
-            break
-        steps.append(line.strip())
-    return steps

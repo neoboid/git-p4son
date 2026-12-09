@@ -83,8 +83,16 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
 
 - `start_at(change)` syncs the workspace to `change`, runs `init`, runs the git and jj commands `init` lists under
   Next steps, and syncs `change`, as the README's setup does. A scenario about `init` itself does those steps on its
-  own, answering with `init(colocate='yes', ...)`: each answer is named, and the rest take their defaults.
+  own, answering with `init(jj_colocate='yes', ...)`: each answer is named by its question's key, with `_` for `-`,
+  and passed with `--answer`, and the rest take their defaults.
 - `p4son(...)` runs `git p4son` or `jj p4son`. `git(...)`, `jj(...)` and `p4(...)` run those in the workspace.
+- A `p4son` run, as `Run`, carries the events of the log file it wrote in `.git-p4son/logs`, and `init`'s carry its
+  `--output json` events. Check git-p4son's side of the outcome on them, never on the wording of its output:
+  `job(title)` gives the end of the job whose title starts with `title`, with its status, message and data,
+  `listed(label)` what the report items with `label` in their label list, `commands('p4')` the p4 command lines it
+  ran, and `failure` its failure record, with its job stack, error and advice. A `p4son` run that breaks a rule of
+  the job tree, a `violation` event in its log file, fails its scenario; `init` writes no log file, and JSON output
+  leaves violations out.
 - `files()`, `depot_files(change)`, `have()`, `tracked()`, `sync_commits()`, `last_synced()`, `changed()` and
   `assert_clean()` read the outcome the same way on both backends. `files()` gives the workspace's files and
   `depot_files(change)` the files a plain `p4 sync` of its view writes at `change`, both as bytes. Compare files
@@ -101,4 +109,4 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   the exit code `WINDOWS_KILLED`, as Windows has no signals for git or jj to report.
 
 A failing scenario's report gives its directory, which pytest keeps for the last three runs, and every command it
-ran, with its output.
+ran, with its output and, for a `p4son` run, its log file.

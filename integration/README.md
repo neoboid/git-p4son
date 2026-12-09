@@ -93,6 +93,11 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   `label` in their label list, `commands('p4')` the p4 command lines it ran, and `failure` its failure record, with
   its job stack, error and advice. A run that breaks a rule of the job tree, a `violation` event in its log file,
   fails its scenario.
+- `commit(message, write=..., delete=..., rename=...)` commits a change as the user would, on both backends: on git
+  on a branch `feature`, made from `main` when on it, and on jj as a change on top. `pending()`, `opened(change)`,
+  `description(change)` and `shelved(change)` read the pending changelists `new` and `update` make from p4, and a
+  run's `result` is its command's result, such as `alias show`'s changelist; a listing such as `alias list`'s is
+  items, read with `listed`.
 - `files()`, `depot_files(change)`, `have()`, `tracked()`, `sync_commits()`, `last_synced()`, `changed()` and
   `assert_clean()` read the outcome the same way on both backends. `files()` gives the workspace's files and
   `depot_files(change)` the files a plain `p4 sync` of its view writes at `change`, both as bytes. Compare files

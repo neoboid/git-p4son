@@ -106,8 +106,8 @@ sys.exit(1)
 
 @dataclass
 class Run:
-    """A finished command: its arguments, exit code and output, and for a git-p4son run its events, from the log
-    file it wrote, or as init's --output json printed them."""
+    """A finished command: its arguments, exit code and output, and for a git-p4son run the events of the log file
+    it wrote."""
     args: list[str]
     returncode: int
     stdout: str
@@ -466,9 +466,13 @@ class Workspace:
     def p4son(self, *args: str, input: str | None = None, check: bool = True) -> Run:
         """Run git-p4son as the backend's user would: git p4son, or jj p4son through init's alias, with the events of
         the log file it wrote; fails on a rule of the job tree it broke."""
+        return self._logged(self.backend, *args, input=input, check=check)
+
+    def _logged(self, backend: str, *args: str, input: str | None = None, check: bool = True) -> Run:
+        """Run backend p4son with args, with the events of the log file it wrote; fails on a rule it broke."""
         logs = self.dir / '.git-p4son' / 'logs'
         before = set(logs.glob('*.jsonl'))
-        done = self.run(self.backend, 'p4son', *args, input=input, check=False)
+        done = self.run(backend, 'p4son', *args, input=input, check=False)
         new = set(logs.glob('*.jsonl')) - before
         assert len(new) <= 1, f'one run wrote {len(new)} log files'
         if new:
@@ -510,16 +514,13 @@ class Workspace:
             shim.chmod(0o755)
 
     def init(self, **answers: str) -> Run:
-        """Run git p4son init with JSON output, answering the INIT_QUESTIONS named, with _ for -, and the default for
-        the rest."""
+        """Run git p4son init, answering the INIT_QUESTIONS named, with _ for -, and the default for the rest, with the
+        events of the log file it wrote; fails on a rule of the job tree it broke."""
         given = {key.replace('_', '-'): answer for key,
                  answer in answers.items()}
         unknown = set(given) - set(INIT_QUESTIONS)
         assert not unknown, f'init asks no {unknown}'
-        done = self.run('git', 'p4son', '--output', 'json', 'init',
-                        *[f'--answer={key}={given.get(key, "")}' for key in INIT_QUESTIONS])
-        done.events = _read_events(done.stdout)
-        return done
+        return self._logged('git', 'init', *[f'--answer={key}={given.get(key, "")}' for key in INIT_QUESTIONS])
 
     def start_at(self, change: int) -> None:
         """Set the workspace up at change as the README does: sync it, init, the commands init lists, sync change."""

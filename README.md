@@ -1235,10 +1235,10 @@ character it lacks prints as `?`.
 
 ### Log files
 
-Every run in a workspace also writes its events to a JSON lines file in `.git-p4son/logs/`, named by its start time,
-process and command, such as `20261129-102234-4711-sync.jsonl`. The file holds what the terminal shows and more:
-the steps `--porcelain` leaves out, and up to the last 500 lines of what each command printed. The newest 50 are
-kept. Set `[core] log = false` in `.git-p4son/config.toml` to write none.
+Every run in a workspace, and `init` once it has set one up, also writes its events to a JSON lines file in
+`.git-p4son/logs/`, named by its start time, process and command, such as `20261129-102234-4711-sync.jsonl`. The file
+holds what the terminal shows and more: the steps `--porcelain` leaves out, and up to the last 500 lines of what each
+command printed. The newest 50 are kept. Set `[core] log = false` in `.git-p4son/config.toml` to write none.
 
 ## Configuration
 

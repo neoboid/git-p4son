@@ -497,8 +497,9 @@ and the log file, decide how it looks. The flow is job -> `log` call -> event in
   `child_output_as_events` has a command run on the terminal, such as a review tool, log its output as `output`
   events, so stdout holds only events.
   `FileLog` writes every event, quiet ones and up to the last 500 lines of each command's output and stdin included, to
-  `.git-p4son/logs/<time>-<pid>-<command>.jsonl`, holding the events until the workspace is known, dropping them when
-  the run has no log file, and keeping the newest 50 files.
+  `.git-p4son/logs/<time>-<pid>-<command>.jsonl`, holding the events until the workspace is known, or for `init`
+  until it has set the workspace up (its parser's `log_once_set_up`), dropping them when the run has no log file, and
+  keeping the newest 50 files.
 
 - **`report.py`** - Report items, what a job tells about what it did or how it failed, as data of a shape the frontends
   draw: `Fact` (a labelled value), `Items` (a labelled list of lines), `Files` (files, each with its change) and `Table`

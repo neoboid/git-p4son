@@ -99,10 +99,10 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
   `description(change)` and `shelved(change)` read the pending changelists `new` and `update` make from p4, and a
   run's `result` is its command's result, such as `alias show`'s changelist; a listing such as `alias list`'s is
   items, read with `listed`.
-- `files()`, `depot_files(change)`, `have()`, `tracked()`, `sync_commits()`, `last_synced()`, `cherry_picks()`,
-  `on_sync_tip()`, `changed()` and `assert_clean()` read the outcome the same way on both backends. `files()` gives
-  the workspace's files and `depot_files(change)` the files a plain `p4 sync` of its view writes at `change`, both as
-  bytes. Compare files against the depot, and spell out contents only where they are the point, as
+- `files()`, `depot_files(change)`, `have()`, `tracked()`, `writable()`, `sync_commits()`, `last_synced()`,
+  `cherry_picks()`, `on_sync_tip()`, `changed()` and `assert_clean()` read the outcome the same way on both backends.
+  `files()` gives the workspace's files and `depot_files(change)` the files a plain `p4 sync` of its view writes at
+  `change`, both as bytes. Compare files against the depot, and spell out contents only where they are the point, as
   `local_text('...\n')`: a text file has the platform's line endings, as p4 writes it under `LineEnd: local` and
   `write_text` writes a scenario's edit.
 - The seed's `.gitignore` is an allowlist, `GITIGNORE` in `seed.py`: a file outside its `!` lines syncs but stays

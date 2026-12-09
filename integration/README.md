@@ -35,12 +35,12 @@ root it creates back to the open defaults of earlier versions, so scenarios log 
   - the history: `initial`, then the ordinary span's `edits` and `deletes`, then production-style changelists, such
     as `content_and_source`, which changes content and source together.
 - **A scenario's server:** a copy of the seed's root, run in rsh mode. Each p4 command starts p4d on the root, so no
-  daemon runs and no port is taken. A scenario may submit to its copy freely: `workspace.upstream.submit(...)`
-  submits as a second user, and adds the changelist to `workspace.changes`; `workspace.upstream.pending(...)` makes
-  an empty pending changelist of that user's. Windows uses rsh too, though a p4 command
-  costs about 180-200 ms there against 44-52 ms with a daemon (#396): a scenario runs about 23 p4 commands, so rsh
-  costs about 20-25 s of a 3.5-minute parallel run, and a daemon per scenario would spend a fifth of that starting and
-  stopping, and need a port each.
+  daemon runs and no port is taken. A scenario may submit to its copy freely: `workspace.upstream.submit(...)` submits
+  as a second user, and adds the changelist to `workspace.changes`; `workspace.upstream.pending(...)` makes an empty
+  pending changelist of that user's, and `workspace.colleague` submits as a third. Windows uses rsh too, though a p4
+  command costs about 180-200 ms there against 44-52 ms with a daemon (#396): a scenario runs about 23 p4 commands, so
+  rsh costs about 20-25 s of a 3.5-minute parallel run, and a daemon per scenario would spend a fifth of that starting
+  and stopping, and need a port each.
 - **Isolation:** each scenario gets a home directory of its own and an environment built from a short list of the
   developer's variables (`PATH`, the temp dir, the locale). `P4CONFIG` names a file that doesn't exist, the other p4
   settings files, git's global config and jj's config live in that home, and the p4 connection is checked before

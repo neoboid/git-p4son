@@ -9,8 +9,8 @@ import sys
 import time
 from pathlib import Path
 
-from integration.harness import (CLIENT_FIELDS, SEED_USER, UPSTREAM_USER, USER, WINDOWS, NEW_GROUP, DepotBuilder, Seed,
-                                 Server, base_env, run)
+from integration.harness import (CLIENT_FIELDS, COLLEAGUE_USER, SEED_USER, UPSTREAM_USER, USER, WINDOWS, NEW_GROUP,
+                                 DepotBuilder, Seed, Server, base_env, run)
 
 # The depot path a scenario's workspace maps.
 PROJECT = '//depot/proj/...'
@@ -118,7 +118,7 @@ def build_into(folder: Path) -> Seed:
     server = Server.create(folder / 'root', env)
     depot = DepotBuilder(server, folder / 'ws', env, SEED_USER)
     run(['p4', 'typemap', '-i'], depot.ws, depot.env, input=TYPEMAP)
-    for user in (UPSTREAM_USER, USER):
+    for user in (UPSTREAM_USER, COLLEAGUE_USER, USER):
         run(['p4', 'user', '-f', '-i'], depot.ws, depot.env,
             input=f'User:\t{user}\nEmail:\t{user}@example.com\nFullName:\t{user}\n')
     build(depot)
@@ -148,8 +148,8 @@ def describe(seed: Seed, port: str) -> str:
     return '\n'.join([
         f'Server root: {seed.server.root}',
         f'P4PORT: {port}',
-        f'Users: {SEED_USER} submitted the history; {UPSTREAM_USER} submits upstream in scenarios, and {USER} owns '
-        "the scenarios' workspaces",
+        f'Users: {SEED_USER} submitted the history; {UPSTREAM_USER} and {COLLEAGUE_USER} submit in scenarios, and '
+        f"{USER} owns the scenarios' workspaces",
         'Changelists:',
         *(f'  {number}  {name}' for name, number in seed.changes.items()),
         '',

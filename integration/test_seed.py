@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from integration.harness import (CLIENT_FIELDS, INTERRUPT, NEW_GROUP, SEED_USER, UPSTREAM_USER, USER, WINDOWS, Run,
-                                 base_env, run, ztag)
+from integration.harness import (CLIENT_FIELDS, COLLEAGUE_USER, INTERRUPT, NEW_GROUP, SEED_USER, UPSTREAM_USER, USER,
+                                 WINDOWS, Run, base_env, run, ztag)
 from integration.seed import PROJECT, _join
 
 REPO = Path(__file__).resolve().parent.parent
@@ -74,7 +74,8 @@ def test_seed_has_the_users_scenarios_use(tmp_path: Path) -> None:
     users = ztag(run(['p4', '-p', printed(out, 'P4PORT'), '-u', SEED_USER, '-ztag', 'users'], tmp_path,
                      base_env(tmp_path / 'home', [])).stdout)
 
-    assert {user['User'] for user in users} == {SEED_USER, UPSTREAM_USER, USER}
+    assert {user['User'] for user in users} == {
+        SEED_USER, UPSTREAM_USER, COLLEAGUE_USER, USER}
 
 
 def test_seed_prints_a_command_that_creates_a_client_for_dev(built: tuple[Path, str]) -> None:

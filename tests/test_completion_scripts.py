@@ -8,19 +8,24 @@ import unittest
 from importlib.resources import files
 
 from git_p4son import jj
+from git_p4son.toml_writer import format_key
 from tests.helpers import isolate_jj, requires, requires_jj, WorkspaceTestCase
 
 COMPLETIONS = str(files('git_p4son') / 'completions')
 CANDIDATES = ['sync\tSync the git repository with Perforce',
               'sync-split-users\tShow or edit the split users']
 # jj aliases that run git-p4son under other names, in the forms init writes and by hand, and ones that don't.
-RUN_GIT_P4SON = ('p4', 'gp', 'win', 'literal', 'tight', 'lines')
+# p4.son and åp aren't bare TOML keys, so jj must be asked for them quoted.
+RUN_GIT_P4SON = ('p4', 'gp', 'win', 'literal',
+                 'tight', 'lines', 'p4.son', '\u00e5p')
 RENAMED = {'p4': f'{{ definition = {jj._P4SON_ALIAS}, doc = "Run git-p4son" }}',
            'gp': '["util", "exec", "--", "git", "p4son"]',
            'win': '["util", "exec", "--", "C:\\\\Tools\\\\git-p4son.exe"]',
            'literal': "['util', 'exec', '--', 'C:\\Tools\\git-p4son.exe']",
            'tight': '["util","exec","--","git-p4son"]',
            'lines': '[\n  "util",\n  "exec",\n  "--",\n  "git-p4son",\n]',
+           'p4.son': '["util", "exec", "--", "git-p4son"]',
+           '\u00e5p': '["util", "exec", "--", "git-p4son"]',
            'gs': '["util", "exec", "--", "git-p4son", "sync"]',
            'l': '["log", "-r", "all()"]'}
 
@@ -52,7 +57,7 @@ class HookTestCase(WorkspaceTestCase):
         """Give jj's user config these aliases, each a definition as TOML."""
         with open(os.environ['JJ_CONFIG'], 'w', encoding='utf-8') as f:
             f.write(
-                '[aliases]\n' + ''.join(f'{name} = {definition}\n' for name, definition in aliases.items()))
+                '[aliases]\n' + ''.join(f'{format_key(name)} = {definition}\n' for name, definition in aliases.items()))
 
     def run_shell(self, command):
         """Run command, a list, in the workspace with the stub first on PATH; returns its UTF-8 output lines."""
@@ -194,13 +199,14 @@ class TestPowerShellHook(HookTestCase):
         then holds lines to run after the setup, before completing."""
         hook = os.path.join(COMPLETIONS, 'git-p4son-jj.ps1')
         script = os.path.join(self.ws, 'complete.ps1')
-        self.write_file('complete.ps1', '\n'.join([
-            self.SETUPS[setup], *[f". '{hook}'"] * sourced, *then,
-            f"$line = '{line}'",
-            '$found = (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches',
-            # Written in UTF-8, whatever the console's encoding, for the test to read.
-            '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
-            '$found | ForEach-Object { $_.CompletionText }']))
+        with open(script, 'w', encoding='utf-8') as f:
+            f.write('\n'.join([
+                self.SETUPS[setup], *[f". '{hook}'"] * sourced, *then,
+                f"$line = '{line}'",
+                '$found = (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches',
+                # Written in UTF-8, whatever the console's encoding, for the test to read.
+                '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+                '$found | ForEach-Object { $_.CompletionText }']))
         return self.run_shell(['pwsh', '-NoProfile', '-NonInteractive', '-File', script])
 
     def test_completes_the_words_after_p4son_through_git_p4son(self):

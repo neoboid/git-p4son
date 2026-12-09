@@ -20,7 +20,11 @@ function _GitP4sonIsJjAlias($Word) {
     if ($null -eq $global:_GitP4sonJjKnown) { $global:_GitP4sonJjKnown = [hashtable]::new() }
     if (-not $global:_GitP4sonJjKnown.ContainsKey($Word)) {
         $runs = '\["util","exec","--",("git","p4son"|"[^"]*git-p4son(\.exe)?")\]'
-        $definition = try { (& jj --ignore-working-copy config list "aliases.$Word" -T 'json(value)' 2>$null) -join '' } catch { '' }
+        # The name as a quoted TOML key, so one like "p4.son" is a single key.
+        $key = '"' + $Word.Replace('\', '\\').Replace('"', '\"') + '"'
+        $definition = try {
+            (& jj --ignore-working-copy config list "aliases.$key" -T 'json(value)' 2>$null) -join ''
+        } catch { '' }
         $global:_GitP4sonJjKnown[$Word] = $definition -match $runs
     }
     return $global:_GitP4sonJjKnown[$Word]

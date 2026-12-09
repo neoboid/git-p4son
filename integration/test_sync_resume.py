@@ -8,10 +8,6 @@ import pytest
 from integration.harness import Run, Workspace, local_text
 
 
-def _output(done: Run) -> str:
-    return done.stdout + done.stderr
-
-
 def _writable(file: Path) -> bool:
     return os.access(file, os.W_OK)
 
@@ -102,8 +98,9 @@ def _tool_over_a_writable_ignored_file(workspace: Workspace) -> tuple[Path, int]
 
 def _assert_tool_kept(workspace: Workspace, tool: Path, change: int, done: Run) -> None:
     assert tool.read_bytes() == b'built here'
-    assert 'Files not synced (git-ignored and writable)' in done.stdout
-    assert '  Tools/Tool.dll' in done.stdout.splitlines()
+    assert done.job(
+        'Files not synced (git-ignored and writable)')['status'] == 'warn'
+    assert done.listed('Not synced') == ['Tools/Tool.dll']
     assert workspace.files() == workspace.depot_files(
         change) | {'Tools/Tool.dll': b'built here'}
     assert workspace.last_synced() == change
@@ -128,6 +125,7 @@ def test_a_resume_keeps_a_writable_ignored_file_where_p4_adds_a_w_file(workspace
     _assert_tool_kept(workspace, tool, change, resumed)
 
 
+_LISTED = {'folder': 'Folders', 'symlink': 'Symlinks'}
 _REFUSALS = {'folder': 'The folders above were made while the sync was interrupted',
              'symlink': 'The files above are symlinks made or changed while the sync was interrupted'}
 
@@ -151,8 +149,9 @@ def test_a_folder_or_symlink_where_p4_adds_a_file_is_refused_by_name(
     refused = workspace.p4son(*command, check=False)
 
     assert refused.returncode != 0
-    assert _REFUSALS[kind] in _output(refused)
-    assert '  src/e.c' in _output(refused).splitlines()
+    assert refused.failure is not None
+    assert ' '.join(refused.failure['error']).startswith(_REFUSALS[kind])
+    assert refused.listed(_LISTED[kind]) == ['src/e.c']
     assert progress.exists()
     if kind == 'folder':
         assert (in_the_way / 'inside.txt').read_text(encoding='utf-8') == 'mine\n'
@@ -189,8 +188,9 @@ def test_an_abort_keeps_a_git_ignored_add_made_writable_since(workspace: Workspa
     before, have, newest, aborted = _give_up_after_writable(
         workspace, 'Logs/x.log')
 
-    assert 'Files not synced (git-ignored and writable)' in aborted.stdout
-    assert 'Logs/x.log' in aborted.stdout
+    assert aborted.job(
+        'Files not synced (git-ignored and writable)')['status'] == 'warn'
+    assert aborted.listed('Not synced') == ['Logs/x.log']
     assert workspace.files() == before | {
         'Logs/x.log': local_text('synced first\n')}
     assert workspace.have() == have | {'//depot/proj/Logs/x.log': 1}
@@ -216,8 +216,8 @@ def test_a_resume_through_a_later_pass_reports_no_change_for_a_synced_file_made_
 
     resumed = workspace.p4son('sync')
 
-    assert 'local changes, will merge after sync' not in resumed.stdout
-    assert 'deleted locally' not in _output(resumed)
+    assert resumed.listed('local changes, will merge after sync') == []
+    assert resumed.listed('deleted locally') == []
     assert workspace.files() == workspace.depot_files(second)
     assert workspace.sync_commits()[:2] == [second, first]
     workspace.assert_clean()
@@ -245,7 +245,8 @@ def test_an_edit_during_an_interrupted_abort_comes_back_as_only_the_edit(workspa
 
     finished = workspace.p4son('sync')
 
-    assert f'Finishing the interrupted abort: back to CL {base}' in finished.stdout
+    assert finished.job(f'Finishing the interrupted abort: back to CL {base}')[
+        'status'] == 'ok'
     assert workspace.files() == before | {
         'src/z.c': local_text('top, mine\n1\n2\n3\nbottom\n')}
     assert workspace.have() == have

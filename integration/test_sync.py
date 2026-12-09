@@ -40,20 +40,24 @@ def test_sync_interrupted_partway_finishes_on_a_plain_sync(workspace: Workspace)
         workspace.changes['deletes']), check=False)
 
     assert interrupted.returncode != 0
-    assert f'Run "{workspace.backend} p4son sync" to finish it' in interrupted.stdout + \
-        interrupted.stderr
+    assert interrupted.failure is not None
+    assert interrupted.failure['stack'][-1]['title'].startswith(
+        'Syncing to specified CL')
+    assert f'Run "{workspace.backend} p4son sync" to finish it' in ' '.join(
+        interrupted.failure['advice'])
     assert progress.exists()
     partly = workspace.files()
     assert len({path for path in initial.keys() | partly.keys()
                if initial.get(path) != partly.get(path)}) == 2
     refused = workspace.p4son('new', '-m', 'A change', check=False)
     assert refused.returncode != 0
+    assert refused.failure is not None and refused.failure['stack'] == []
     assert f'partly synced, as an interrupted sync is not finished. Run "{workspace.backend} p4son sync"' in (
-        refused.stdout + refused.stderr)
+        ' '.join(refused.failure['error']))
 
     resumed = workspace.p4son('sync')
 
-    assert 'Resuming the interrupted sync' in resumed.stdout
+    assert resumed.job('Resuming the interrupted sync')['status'] == 'ok'
     assert workspace.files() == latest
     assert workspace.sync_commits() == [
         workspace.changes['deletes'], workspace.changes['initial']]
@@ -154,19 +158,19 @@ def test_sync_killed_partway_finishes_on_a_plain_sync(workspace: Workspace) -> N
         workspace.changes['content_and_source']), check=False)
 
     assert killed.returncode != 0
-    reported = killed.stdout + killed.stderr
     if WINDOWS:
         assert killed.returncode == WINDOWS_KILLED, 'git or jj passes on the exit code git-p4son was killed with'
     else:
         assert 'signal' in killed.stderr, 'git or jj reports git-p4son killed by a signal'
-    assert 'p4son sync --abort' not in reported, 'git-p4son got to report the failure'
+    assert killed.commands('p4'), 'the killed run wrote its log up to the kill'
+    assert killed.failure is None, 'git-p4son got to report the failure'
     assert progress.exists()
     assert workspace.files() not in (
         before, latest), 'the kill came partway through the sync'
 
     resumed = workspace.p4son('sync')
 
-    assert 'Resuming the interrupted sync' in resumed.stdout
+    assert resumed.job('Resuming the interrupted sync')['status'] == 'ok'
     assert workspace.files() == latest
     assert workspace.sync_commits(
     )[0] == workspace.changes['content_and_source']

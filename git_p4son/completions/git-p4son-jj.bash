@@ -23,7 +23,10 @@ __git_p4son_is_jj_alias() {
     esac
     local definition answer=n
     local runs='\["util","exec","--",("git","p4son"|"[^"]*git-p4son(\.exe)?")\]'
-    definition=$(jj --ignore-working-copy config list "aliases.$1" -T 'json(value)' 2>/dev/null)
+    # The name as a quoted TOML key, so one like "p4.son" is a single key.
+    local key=${1//\\/\\\\}
+    key=${key//\"/\\\"}
+    definition=$(jj --ignore-working-copy config list "aliases.\"$key\"" -T 'json(value)' 2>/dev/null)
     [[ $definition =~ $runs ]] && answer=y
     __git_p4son_jj_known="${__git_p4son_jj_known:- }$1=$answer "
     [[ $answer == y ]]

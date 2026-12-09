@@ -43,6 +43,7 @@ USER = 'dev'
 INIT_QUESTIONS = ('depot-root', 'writable-mode', 'split-self',
                   'claude-skill', 'jj-colocate', 'jj-alias', 'sync-branch')
 _SYNC_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@(\d+)$')
+_CHERRY_PICK_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@=(\d+)$')
 # The exit code the interrupting p4 kills git-p4son with on Windows, which has no signals: 128 + SIGKILL, as in sh.
 WINDOWS_KILLED = 137
 # Popen creation flags for a process group of its own, and the interrupt a test can send such a process: on Windows
@@ -91,6 +92,12 @@ def caller_of_launcher():
 args = sys.argv[1:]
 at = args.index('sync') if 'sync' in args else -1
 plain = at >= 0 and '-x' not in args and not any(arg.startswith('-') for arg in args[at + 1:])
+passed = {marker!r} + '.passed'
+if plain and not os.path.exists({marker!r}):
+    count = int(open(passed).read()) if os.path.exists(passed) else 0
+    if count < {skip}:
+        open(passed, 'w').write(str(count + 1))
+        plain = False
 if not plain or os.path.exists({marker!r}):
     # On Windows a launcher p4.exe runs this script, and would return as soon as execv started p4.
     if WINDOWS:
@@ -535,9 +542,10 @@ class Workspace:
             return []
         return [json.loads(line) for line in record.read_text(encoding='utf-8').splitlines()]
 
-    def interrupt_next_p4_sync(self, after: int, kill: bool = False) -> None:
+    def interrupt_next_p4_sync(self, after: int, kill: bool = False, skip: int = 0) -> None:
         """Make the next plain p4 sync, not a preview or a file list, sync only after files and then fail, or with
-        kill, kill git-p4son, as a crash would; called again, it does so for the plain p4 sync after that call."""
+        kill, kill git-p4son, as a crash would; with skip, the one after skip more; called again, it does so for the
+        plain p4 sync after that call."""
         shim_dir = self.scratch / 'interrupting-p4'
         if not self.interrupts:
             shim_dir.mkdir()
@@ -546,7 +554,7 @@ class Workspace:
             self.env['PATH'] = os.pathsep.join(
                 [str(shim_dir), self.env['PATH']])
         self.interrupts += 1
-        script = _INTERRUPTING_P4.format(real=self.real_p4, after=after, kill=kill,
+        script = _INTERRUPTING_P4.format(real=self.real_p4, after=after, kill=kill, skip=skip,
                                          killed=WINDOWS_KILLED if WINDOWS else 'signal.SIGKILL',
                                          marker=str(shim_dir / f'interrupted-{self.interrupts}'))
         if WINDOWS:
@@ -649,12 +657,25 @@ class Workspace:
 
     def sync_commits(self) -> list[int]:
         """The changelists of the sync commits on the sync branch, newest first."""
+        return self._sync_branch_changes(_SYNC_SUBJECT)
+
+    def cherry_picks(self) -> list[int]:
+        """The changelists of the cherry-pick commits on the sync branch, newest first."""
+        return self._sync_branch_changes(_CHERRY_PICK_SUBJECT)
+
+    def _sync_branch_changes(self, subject: re.Pattern[str]) -> list[int]:
         if self.backend == 'jj':
             out = self.jj('log', '--no-graph', '-r', '::main',
                           '-T', 'description.first_line() ++ "\\n"').stdout
         else:
             out = self.git('log', '--format=%s', 'main').stdout
-        return [int(match[1]) for line in out.splitlines() if (match := _SYNC_SUBJECT.match(line))]
+        return [int(match[1]) for line in out.splitlines() if (match := subject.match(line))]
+
+    def on_sync_tip(self) -> bool:
+        """Whether the change being worked on, HEAD on git and @ on jj, contains the sync branch's tip."""
+        if self.backend == 'jj':
+            return self.jj('log', '--no-graph', '-r', 'main & ::@', '-T', 'commit_id').stdout != ''
+        return self.run('git', 'merge-base', '--is-ancestor', 'main', 'HEAD', check=False).returncode == 0
 
     def last_synced(self) -> int:
         """The changelist of the newest sync commit."""

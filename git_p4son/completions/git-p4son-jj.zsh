@@ -22,7 +22,10 @@ __git_p4son_is_jj_alias() {
     [[ $1 == p4son ]] && return 0
     if [[ -z ${_git_p4son_jj_known[$1]} ]]; then
         local runs='\["util","exec","--",("git","p4son"|"[^"]*git-p4son(\.exe)?")\]'
-        local definition=$(jj --ignore-working-copy config list "aliases.$1" -T 'json(value)' 2>/dev/null)
+        local alias_key=$1
+        alias_key=${alias_key//\\/\\\\}
+        alias_key=${alias_key//\"/\\\"}
+        local definition=$(jj --ignore-working-copy config list "aliases.\"$alias_key\"" -T 'json(value)' 2>/dev/null)
         _git_p4son_jj_known[$1]=n
         [[ $definition =~ $runs ]] && _git_p4son_jj_known[$1]=y
     fi

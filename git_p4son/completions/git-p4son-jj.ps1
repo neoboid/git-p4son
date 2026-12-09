@@ -20,7 +20,8 @@ function _GitP4sonIsJjAlias($Word) {
     if ($null -eq $global:_GitP4sonJjKnown) { $global:_GitP4sonJjKnown = [hashtable]::new() }
     if (-not $global:_GitP4sonJjKnown.ContainsKey($Word)) {
         $runs = '\["util","exec","--",("git","p4son"|"[^"]*git-p4son(\.exe)?")\]'
-        $definition = try { (& jj --ignore-working-copy config list "aliases.$Word" -T 'json(value)' 2>$null) -join '' } catch { '' }
+        $aliasKey = $Word.Replace('\', '\\').Replace('"', '\"')
+        $definition = try { (& jj --ignore-working-copy config list "aliases.`"$aliasKey`"" -T 'json(value)' 2>$null) -join '' } catch { '' }
         $global:_GitP4sonJjKnown[$Word] = $definition -match $runs
     }
     return $global:_GitP4sonJjKnown[$Word]

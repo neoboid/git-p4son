@@ -21,9 +21,11 @@ __git_p4son_is_jj_alias() {
         *" $1=y "*) return 0 ;;
         *" $1=n "*) return 1 ;;
     esac
-    local definition answer=n
+    local definition answer=n alias_key=$1
+    alias_key=${alias_key//\\/\\\\}
+    alias_key=${alias_key//\"/\\\"}
     local runs='\["util","exec","--",("git","p4son"|"[^"]*git-p4son(\.exe)?")\]'
-    definition=$(jj --ignore-working-copy config list "aliases.$1" -T 'json(value)' 2>/dev/null)
+    definition=$(jj --ignore-working-copy config list "aliases.\"$alias_key\"" -T 'json(value)' 2>/dev/null)
     [[ $definition =~ $runs ]] && answer=y
     __git_p4son_jj_known="${__git_p4son_jj_known:- }$1=$answer "
     [[ $answer == y ]]

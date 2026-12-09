@@ -202,6 +202,21 @@ def run(args: list[str], cwd: Path, env: dict[str, str], input: str | None = Non
     return done
 
 
+# A review tool or hook that records each run as a JSON line: its arguments, folder and, when asked, an answer it read.
+_RECORDER = """import json, os, sys
+answer = None
+if {ask}:
+    try:
+        answer = input('Reviewer? ')
+    except EOFError:
+        answer = 'end of input'
+with open({record!r}, 'a', encoding='utf-8') as f:
+    f.write(json.dumps({{'argv': sys.argv[1:], 'cwd': os.getcwd(), 'answer': answer}}) + '\\n')
+print('recorded', *sys.argv[1:])
+sys.exit({exit_code})
+"""
+
+
 def local_text(text: str) -> bytes:
     """text with this platform's line endings, as p4 (LineEnd: local) and Path.write_text write it."""
     return text.replace('\n', os.linesep).encode('utf-8')
@@ -499,6 +514,26 @@ class Workspace:
 
     def jj(self, *args: str) -> Run:
         return self.run('jj', *args)
+
+    def write_config(self, toml: str) -> None:
+        """Add toml to the workspace's .git-p4son/config.toml, for a setting no git-p4son command makes."""
+        config = self.dir / '.git-p4son' / 'config.toml'
+        with config.open('a', encoding='utf-8') as f:
+            f.write(f'\n{toml}')
+
+    def recorder(self, name: str, exit_code: int = 0, ask: bool = False) -> list[str]:
+        """The command line of a _RECORDER script for recorded(name); called again, it rewrites it, keeping the runs."""
+        script = self.scratch / f'{name}.py'
+        script.write_text(_RECORDER.format(record=str(self.scratch / f'{name}.jsonl'), exit_code=exit_code, ask=ask),
+                          encoding='utf-8')
+        return [sys.executable, str(script)]
+
+    def recorded(self, name: str) -> list[dict[str, Any]]:
+        """Each run of recorder(name), in order."""
+        record = self.scratch / f'{name}.jsonl'
+        if not record.exists():
+            return []
+        return [json.loads(line) for line in record.read_text(encoding='utf-8').splitlines()]
 
     def interrupt_next_p4_sync(self, after: int, kill: bool = False) -> None:
         """Make the next plain p4 sync, not a preview or a file list, sync only after files and then fail, or with

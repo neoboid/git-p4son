@@ -517,12 +517,17 @@ class DepotBuilder:
 
     def pending(self, description: str) -> int:
         """Create an empty pending changelist with description, one line, on this builder's client; its number."""
-        spec = run(['p4', 'change', '-o'], self.ws,
-                   self.env).stdout.replace('<enter description here>', description)
-        out = run(['p4', 'change', '-i'], self.ws, self.env, input=spec).stdout
-        created = re.search(r'Change (\d+) created', out)
-        assert created, out
-        return int(created[1])
+        return create_pending(self.ws, self.env, description)
+
+
+def create_pending(cwd: Path, env: dict[str, str], description: str) -> int:
+    """Create an empty pending changelist with description, one line, on env's client; its number."""
+    spec = run(['p4', 'change', '-o'], cwd,
+               env).stdout.replace('<enter description here>', description)
+    out = run(['p4', 'change', '-i'], cwd, env, input=spec).stdout
+    created = re.search(r'Change (\d+) created', out)
+    assert created, out
+    return int(created[1])
 
 
 @dataclass
@@ -556,6 +561,10 @@ class Workspace:
         """A second user, submitting to the scenario's server, as someone else would while the workspace works."""
         return DepotBuilder(self.server, self.scratch / 'upstream-ws', base_env(self.scratch / 'upstream-home', []),
                             UPSTREAM_USER, self.changes)
+
+    def empty_pending(self, description: str) -> int:
+        """Create an empty pending changelist of the workspace's own, with description, one line; its number."""
+        return create_pending(self.dir, self.env, description)
 
     def run(self, *args: str, input: str | None = None, check: bool = True) -> Run:
         done = run(list(args), self.dir, self.env, input=input,

@@ -493,7 +493,7 @@ class DepotBuilder:
             run(['p4', '-x', '-', *command], self.ws, self.env,
                 input=''.join(f'{file}\n' for file in files))
 
-    def submit(self, name: str, description: str, write: dict[str, str | bytes] | None = None,
+    def submit(self, name: str, description: str, write: Mapping[str, str | bytes] | None = None,
                delete: list[str] | None = None, types: dict[str, str] | None = None) -> int:
         """Submit write (depot-relative path: content, added or edited) and delete as changelist name; types gives an
         added file a type of its own over the typemap's; an edited file keeps its type."""

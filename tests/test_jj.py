@@ -973,6 +973,15 @@ class TestJjChangeBase(JjP4RepoTestCase):
         self.p4son_fails(
             'update', message=r'which no longer resolves.*jj p4son update feat -b <base>')
 
+    def test_a_deleted_base_bookmark_refuses_update_until_b_names_a_new_base(self):
+        self.jj('bookmark', 'create', 'base', '-r', self.local)
+        self.p4son('new', '-b', 'base')
+        self.jj('bookmark', 'delete', 'base')
+        self.p4son_fails(
+            'update', message=r'records the base base, which no longer resolves.*jj p4son update feat -b <base>')
+        self.p4son('update', '-b', self.local[:8])
+        self.assertEqual(self.base(), f'change_id({self.local})')
+
     def test_a_revision_with_a_bookmark_still_records_the_bookmark(self):
         self.p4son('new', '-b', 'main')
         self.assertEqual(self.base(), 'main')
@@ -1272,7 +1281,7 @@ class TestJjSync(JjP4RepoTestCase):
     def test_resolves_the_base_under_a_heading_of_its_own(self):
         out = self.p4son('list-changes', '-b', 'main')
         heading = out.index('# Resolving base')
-        self.assertLess(heading, out.index(' log -r main '))
+        self.assertLess(heading, out.index(' log -r present(main) '))
         self.assertIn(
             f'[ok] main -> {self.describe("main", "commit_id")}', out[heading:])
 

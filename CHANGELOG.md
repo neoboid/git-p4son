@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `update` on jj refuses a changelist whose base bookmark was deleted and takes a new one with `-b`, as on git
 - `init` writes its run to a log file in `.git-p4son/logs` too, once it has set the workspace up
 - `jj` completion finds a git-p4son alias whose name isn't plain letters and digits, such as `p4.son` or `åp`
 - Output sent to a pipe or a file is UTF-8, so a commit subject with an emoji no longer fails on Windows

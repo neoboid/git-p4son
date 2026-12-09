@@ -117,6 +117,9 @@ def test_sync_from_an_early_changelist_to_a_later_one(workspace: Workspace) -> N
 - `interrupt_next_p4_sync(after=N)` puts a stand-in `p4` ahead of the real one: the next plain `p4 sync` syncs only
   N files and fails, as a sync killed partway would, and every other command, and every later sync, goes through.
   With `skip=N` it lets N plain syncs through first, such as a catch-up pass before the one to interrupt.
+  With `ctrl_c=True` it interrupts git-p4son as a user's Ctrl-C does, once the N files are synced: on macOS with
+  SIGINT to the run's process group, and on Windows, where only a Ctrl-Break can go to one group, with a Ctrl-Break,
+  which git-p4son takes as a Ctrl-C. Every run after it has a process group of its own, so the harness isn't hit.
   With `kill=True` it kills git-p4son instead of failing, so git-p4son's own failure handling never runs. Call it
   again to interrupt the plain `p4 sync` after that call too, such as the one an interrupted `sync --abort` runs.
   On Windows the stand-in is a launcher `p4.exe`, as pip makes for a console script, and the kill gives git-p4son

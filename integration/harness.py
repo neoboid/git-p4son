@@ -58,11 +58,12 @@ else:
     INTERRUPT = signal.SIGINT
 # A p4 that runs the real one, except that the first plain p4 sync stops after AFTER files and fails, as a killed p4
 # would, or with KILL kills git-p4son; its marker file makes it pass everything through from then on.
-_INTERRUPTING_P4 = '''import os, signal, subprocess, sys
+_INTERRUPTING_P4 = '''import os, signal, subprocess, sys, time
 WINDOWS = sys.platform == 'win32'
 
 
-def caller_of_launcher():
+def windows_processes():
+    """Each process's parent and executable, lowercased, by process id."""
     import ctypes
     from ctypes import wintypes
 
@@ -83,12 +84,26 @@ def caller_of_launcher():
         processes[entry.pid] = (entry.ppid, entry.exe.lower())
         found = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
     kernel32.CloseHandle(snapshot)
+    return processes
+
+
+def caller_of_launcher():
+    processes = windows_processes()
     # The launcher runs a Python, maybe a venv's, which may start the interpreter in turn.
     launcher = os.path.basename(sys.argv[0]).lower()
     pid = os.getppid()
     while processes[pid][1] != launcher:
         pid = processes[pid][0]
     return processes[pid][0]
+
+
+def run_group():
+    """The process group of the run the harness started: the process it started, the group's first."""
+    processes = windows_processes()
+    pid = os.getpid()
+    while processes[pid][0] != {harness}:
+        pid = processes[pid][0]
+    return pid
 
 
 args = sys.argv[1:]
@@ -107,6 +122,15 @@ if not plain or os.path.exists({marker!r}):
     os.execv({real!r}, [{real!r}, *args])
 open({marker!r}, 'w').close()
 subprocess.run([{real!r}, *args[:at + 1], '-m', '{after}', *args[at + 1:]])
+if {ctrl_c} and WINDOWS:
+    # Only a Ctrl-Break can go to one process group, the run's, and git-p4son takes it as a Ctrl-C. git-p4son runs p4
+    # in a group of its own, which the Ctrl-Break doesn't reach, and then stops it, as it would the real p4.
+    os.kill(run_group(), signal.CTRL_BREAK_EVENT)
+    time.sleep(60)
+elif {ctrl_c}:
+    # As the terminal's Ctrl-C does, to the whole process group, which the run has to itself.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.killpg(0, signal.SIGINT)
 if {kill}:
     os.kill(caller_of_launcher() if WINDOWS else os.getppid(), {killed})
 sys.exit(1)
@@ -199,12 +223,14 @@ class CommandFailed(AssertionError):
     """A harness command that had to succeed exited non-zero."""
 
 
-def run(args: list[str], cwd: Path, env: dict[str, str], input: str | None = None, check: bool = True) -> Run:
+def run(args: list[str], cwd: Path, env: dict[str, str], input: str | None = None, check: bool = True,
+        own_group: bool = False) -> Run:
     """Run args in cwd with env; raises CommandFailed if check and it exits non-zero."""
     # Windows looks a program up on the harness's own PATH, not env's.
     program = shutil.which(args[0], path=env.get('PATH')) or args[0]
     result = subprocess.run([program, *args[1:]], cwd=cwd, env={**env, 'PWD': str(cwd)}, input=input or '',
-                            capture_output=True, text=True, encoding='utf-8', errors='replace')
+                            capture_output=True, text=True, encoding='utf-8', errors='replace',
+                            start_new_session=own_group, creationflags=NEW_GROUP if own_group else 0)
     done = Run(args, result.returncode, result.stdout, result.stderr)
     if check and done.returncode != 0:
         raise CommandFailed(str(done))
@@ -523,6 +549,7 @@ class Workspace:
     interrupts: int = 0
     real_p4: str = ''
     held: contextlib.ExitStack = field(default_factory=contextlib.ExitStack)
+    ctrl_c_armed: bool = False
 
     @cached_property
     def upstream(self) -> DepotBuilder:
@@ -531,7 +558,8 @@ class Workspace:
                             UPSTREAM_USER, self.changes)
 
     def run(self, *args: str, input: str | None = None, check: bool = True) -> Run:
-        done = run(list(args), self.dir, self.env, input=input, check=check)
+        done = run(list(args), self.dir, self.env, input=input,
+                   check=check, own_group=self.ctrl_c_armed)
         self.runs.append(done)
         return done
 
@@ -631,10 +659,12 @@ class Workspace:
         """End the processes hold_file started, and undo its stand-in."""
         self.held.close()
 
-    def interrupt_next_p4_sync(self, after: int, kill: bool = False, skip: int = 0) -> None:
+    def interrupt_next_p4_sync(self, after: int, kill: bool = False, skip: int = 0, ctrl_c: bool = False) -> None:
         """Make the next plain p4 sync, not a preview or a file list, sync only after files and then fail, or with
-        kill, kill git-p4son, as a crash would; with skip, the one after skip more; called again, it does so for the
-        plain p4 sync after that call."""
+        kill, kill git-p4son, as a crash would, or with ctrl_c, interrupt it as a user's Ctrl-C does (a Ctrl-Break on
+        Windows); with skip, the one after skip more; called again, it does so for the plain p4 sync after that call.
+
+        With ctrl_c, every later run has a process group of its own, which the interrupt goes to."""
         shim_dir = self.scratch / 'interrupting-p4'
         if not self.interrupts:
             shim_dir.mkdir()
@@ -643,7 +673,9 @@ class Workspace:
             self.env['PATH'] = os.pathsep.join(
                 [str(shim_dir), self.env['PATH']])
         self.interrupts += 1
-        script = _INTERRUPTING_P4.format(real=self.real_p4, after=after, kill=kill, skip=skip,
+        self.ctrl_c_armed |= ctrl_c
+        script = _INTERRUPTING_P4.format(real=self.real_p4, after=after, kill=kill, skip=skip, ctrl_c=ctrl_c,
+                                         harness=os.getpid(),
                                          killed=WINDOWS_KILLED if WINDOWS else 'signal.SIGKILL',
                                          marker=str(shim_dir / f'interrupted-{self.interrupts}'))
         if WINDOWS:

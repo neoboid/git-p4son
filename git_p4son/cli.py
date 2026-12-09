@@ -3,6 +3,7 @@
 import argparse
 import io
 import os
+import signal
 import sys
 from importlib.resources import files
 from typing import cast
@@ -917,8 +918,15 @@ def _write_redirected_output_in_utf_8() -> None:
                 encoding=None if keep_encoding or stream.isatty() else 'utf-8', errors='replace')
 
 
+def _interrupt_on_ctrl_break() -> None:
+    """Make a Ctrl-Break stop a run as a Ctrl-C does, where it would otherwise end Python at once."""
+    if sys.platform == 'win32':
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
+
+
 def main() -> int:
     _write_redirected_output_in_utf_8()
+    _interrupt_on_ctrl_break()
     # Handle 'complete' before argparse to avoid flag/word conflicts
     if len(sys.argv) >= 2 and sys.argv[1] == 'complete':
         words = sys.argv[2:]

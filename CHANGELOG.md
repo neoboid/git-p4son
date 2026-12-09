@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On Windows a Ctrl-Break stops git-p4son as a Ctrl-C does, so a sync it interrupts keeps its progress to resume
 - `update` on jj refuses a changelist whose base bookmark was deleted and takes a new one with `-b`, as on git
 - `init` writes its run to a log file in `.git-p4son/logs` too, once it has set the workspace up
 - `jj` completion finds a git-p4son alias whose name isn't plain letters and digits, such as `p4.son` or `åp`

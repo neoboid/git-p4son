@@ -254,8 +254,12 @@ class Revision:
 
 def _resolve(directory: str, operation: str, revision: str) -> Revision:
     """Resolve exactly one jj revision with a git commit and no conflicts or divergence, or raise CommandError."""
-    lines = _run(directory, 'log', '-r', revision, '--no-graph',
+    # present() names no change for a bookmark or change that no longer exists, rather than failing.
+    lines = _run(directory, 'log', '-r', f'present({revision})', '--no-graph',
                  '-T', _REVISION_TEMPLATE, operation=operation).stdout
+    if not lines:
+        raise RevisionNotFoundError(
+            f'jj revision "{revision}" names no change')
     if len(lines) != 1:
         raise RevisionNotFoundError(
             f'jj revision "{revision}" names {len(lines)} changes. Name exactly one.')

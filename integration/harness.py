@@ -44,6 +44,8 @@ USER = 'dev'
 # The keys of init's questions, each answered up front with --answer.
 INIT_QUESTIONS = ('depot-root', 'writable-mode', 'split-self',
                   'claude-skill', 'jj-colocate', 'jj-alias', 'sync-branch')
+# The folders under the workspace that hold git's, jj's and git-p4son's own files, not the workspace's.
+_TOOL_FOLDERS = ('.git', '.jj', '.git-p4son')
 _SYNC_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@(\d+)$')
 _CHERRY_PICK_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@=(\d+)$')
 # The exit code the interrupting p4 kills git-p4son with on Windows, which has no signals: 128 + SIGKILL, as in sh.
@@ -772,7 +774,12 @@ class Workspace:
 
     def files(self) -> dict[str, bytes]:
         """The files on disk outside .git, .jj and .git-p4son, by path relative to the workspace, with content."""
-        return _read_tree(self.dir, skip=('.git', '.jj', '.git-p4son'))
+        return _read_tree(self.dir, skip=_TOOL_FOLDERS)
+
+    def writable(self) -> list[str]:
+        """The files on disk outside .git, .jj and .git-p4son that are writable, as files() names them, sorted."""
+        return sorted(path for path, file in _tree(self.dir, skip=_TOOL_FOLDERS).items()
+                      if os.access(file, os.W_OK))
 
     def depot_files(self, change: int) -> dict[str, bytes]:
         """The files a plain p4 sync of the workspace's view writes at change, by path relative to its root."""
@@ -855,7 +862,12 @@ def make_writable(file: Path) -> None:
     file.chmod(file.stat().st_mode | stat.S_IWUSR)
 
 
+def _tree(root: Path, skip: tuple[str, ...] = ()) -> dict[str, Path]:
+    """The files under root, outside its top-level folders named in skip, by relative path."""
+    return {file.relative_to(root).as_posix(): file for file in root.rglob('*')
+            if file.is_file() and file.relative_to(root).parts[0] not in skip}
+
+
 def _read_tree(root: Path, skip: tuple[str, ...] = ()) -> dict[str, bytes]:
     """The files under root, outside its top-level folders named in skip, by relative path, with content."""
-    return {file.relative_to(root).as_posix(): file.read_bytes() for file in root.rglob('*')
-            if file.is_file() and file.relative_to(root).parts[0] not in skip}
+    return {path: file.read_bytes() for path, file in _tree(root, skip).items()}

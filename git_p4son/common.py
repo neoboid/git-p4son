@@ -212,7 +212,7 @@ def run(command: list[str], cwd: str = '.', dry_run: bool = False,
 
 
 def _read_lines(pipe: IO[str], index: int,
-                output_queue: queue.Queue[tuple[int, str | None]]) -> None:
+                output_queue: queue.SimpleQueue[tuple[int, str | None]]) -> None:
     """Queue (index, line) for each line of pipe, then (index, None) at its end."""
     for line in iter(pipe.readline, ''):
         output_queue.put((index, line.rstrip()))
@@ -376,7 +376,8 @@ def run_with_stream_output(command: list[str],
     with process:
         # Everything after Popen is in the try: on Windows only the handler below stops the subprocess on a Ctrl-C.
         try:
-            output_queue: queue.Queue[tuple[int, str | None]] = queue.Queue()
+            # SimpleQueue, as a Ctrl-C in Queue.get's wait can leave it releasing a lock it no longer holds.
+            output_queue = queue.SimpleQueue[tuple[int, str | None]]()
             for index, pipe in enumerate((process.stdout, process.stderr)):
                 threading.Thread(target=_read_lines, args=(pipe, index, output_queue),
                                  daemon=True).start()

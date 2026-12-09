@@ -40,6 +40,7 @@ CLIENT_FIELDS = {'Options': 'noallwrite noclobber nocompress unlocked nomodtime 
                  'SubmitOptions': 'leaveunchanged', 'LineEnd': 'local'}
 SEED_USER = 'seeder'
 UPSTREAM_USER = 'upstream'
+COLLEAGUE_USER = 'colleague'
 USER = 'dev'
 # The keys of init's questions, each answered up front with --answer.
 INIT_QUESTIONS = ('depot-root', 'writable-mode', 'split-self',
@@ -561,8 +562,16 @@ class Workspace:
     @cached_property
     def upstream(self) -> DepotBuilder:
         """A second user, submitting to the scenario's server, as someone else would while the workspace works."""
-        return DepotBuilder(self.server, self.scratch / 'upstream-ws', base_env(self.scratch / 'upstream-home', []),
-                            UPSTREAM_USER, self.changes)
+        return self._builder('upstream', UPSTREAM_USER)
+
+    @cached_property
+    def colleague(self) -> DepotBuilder:
+        """A third user, submitting beside upstream, as a team would."""
+        return self._builder('colleague', COLLEAGUE_USER)
+
+    def _builder(self, name: str, user: str) -> DepotBuilder:
+        return DepotBuilder(self.server, self.scratch / f'{name}-ws', base_env(self.scratch / f'{name}-home', []), user,
+                            self.changes)
 
     def empty_pending(self, description: str) -> int:
         """Create an empty pending changelist of the workspace's own, with description, one line; its number."""

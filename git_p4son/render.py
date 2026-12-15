@@ -123,10 +123,10 @@ class TerminalRenderer:
         if event.quiet or event.kind in ('command_end', 'violation', 'workspace'):
             return
         self.close_command_line()
-        pad = '  ' * max(event.depth, 0) if self.tree else ''
+        pad = self._pad(event.depth)
         data = event.data
         if event.kind == 'job_start':
-            self._job_start(event, pad)
+            self._job_start(event)
         elif event.kind == 'job_end':
             self._job_end(event, pad)
         elif event.kind == 'item':
@@ -164,7 +164,7 @@ class TerminalRenderer:
     def answer(self, question: Question, depth: int) -> str | None:
         """Ask question on the terminal, under what it is about; None at the end of input."""
         self.close_command_line()
-        pad = '  ' * max(depth, 0) if self.tree else ''
+        pad = self._pad(depth)
         if question.about or question.descriptions:
             print()
         for line in question.about:
@@ -176,7 +176,7 @@ class TerminalRenderer:
             return prompt_numbered(question.text, list(question.options), pad)
         return prompt_choice(question.text, list(question.options), question.default, pad)
 
-    def _job_start(self, event: Event, pad: str) -> None:
+    def _job_start(self, event: Event) -> None:
         root = bool(event.data.get('root'))
         self._jobs[event.job] = event.data['title']
         if root:
@@ -185,10 +185,11 @@ class TerminalRenderer:
         if event.parent is not None:
             self._parents.add(event.parent)
         if self.tree or not root:
-            self._heading(event.data['title'], pad, event.depth)
+            self._heading(event.data['title'], event.depth)
 
     def _job_end(self, event: Event, pad: str) -> None:
         title, root = self._jobs.pop(event.job, ''), event.job == self._root
+        parent = event.job in self._parents
         status, message = event.data['status'], event.data['message']
         reported = [*self._shown.get(event.job, []),
                     *event.data.get('report', [])]
@@ -198,8 +199,8 @@ class TerminalRenderer:
         if status == 'error' and event.data.get('origin') and not root:
             # The failing step's status line; the run's report of it follows at the end, with how to go on.
             first = (message.splitlines() or [''])[0]
-            if not self.tree and event.job in self._parents:
-                self._heading(f'{title} failed', pad, event.depth)
+            if not self.tree and parent:
+                self._heading(f'{title} failed', event.depth)
             self._items(event.data.get('items', []), pad, sys.stdout)
             print(f'{pad}{_color_status("failed", Color.ERROR, sys.stdout)} {first}')
         if status not in _STATUS_COLORS:
@@ -209,7 +210,7 @@ class TerminalRenderer:
             return
         items = event.data.get('report', [])
         # The command's own job, such as Update feat, whose result the run's report gives in flat mode.
-        command = self._root is not None and event.parent == self._root and event.job in self._parents
+        command = self._root is not None and event.parent == self._root and parent
         if command:
             self._result = (status, message)
         elif status == 'warn':
@@ -218,8 +219,8 @@ class TerminalRenderer:
             self._items(items, pad, sys.stdout)
             self._status(status, message or 'Done', pad)
         elif not command:
-            if event.job in self._parents:
-                self._heading(f'{title} done', pad, event.depth)
+            if parent:
+                self._heading(f'{title} done', event.depth)
             self._items(items, pad, sys.stdout)
             self._status(status, message, pad)
         self._parents.discard(event.job)
@@ -236,7 +237,7 @@ class TerminalRenderer:
             self._result, (status, message)) if result and result[1]]
         if not results and not self._warnings and not self._done:
             return
-        self._heading(f'{title} done', '', 0)
+        self._heading(f'{title} done', 0)
         # The details first, then the status lines that sum the run up, as in any step.
         for job_title, items in self._done:
             print(job_title)
@@ -287,12 +288,15 @@ class TerminalRenderer:
                 for line in note.splitlines():
                     print(f'  {line}', file=err)
 
-    def _heading(self, text: str, pad: str, depth: int) -> None:
+    def _pad(self, depth: int) -> str:
+        return '  ' * max(depth, 0) if self.tree else ''
+
+    def _heading(self, text: str, depth: int) -> None:
         # A tree separates only the steps of the command itself, as its indent shows the rest.
         if self._heading_count > 0 and (not self.tree or depth <= 1):
             print()
         self._heading_count += 1
-        print(pad + _color(f'{_HEADING_PREFIX} {text}',
+        print(self._pad(depth) + _color(f'{_HEADING_PREFIX} {text}',
               Color.HEADING, sys.stdout))
 
     def _status(self, status: str, text: str, pad: str) -> None:

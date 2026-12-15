@@ -280,8 +280,9 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
 - **`review_tools.py`** - Review tools, and every decision about what Swarm means: Swarm (`SWARM`), built in, and the
   tables under `[review-tool]` in `config.toml` (`review_tool_names`). `resolve_review_tool` picks `--review-tool`, else
   `[review-tool] default` (`default_review_tool`), else Swarm, and refuses an unknown tool through `check_review_tool`;
-  `_section` refuses a stray key in `[review-tool]` and a `swarm` or `default` table. `runs_command` is whether a tool
-  is run after a shelve: any but Swarm, which takes the shelve itself. `review_tool_config` checks a tool's `command`,
+  `review_tool_to_record` also refuses a tool that is run when there is no alias to record it in. `_section` refuses
+  a stray key in `[review-tool]` and a `swarm` or `default` table. `runs_command` is whether a tool is run after a
+  shelve: any but Swarm, which takes the shelve itself. `review_tool_config` checks a tool's `command`,
   `new` and `update` lists and their `$(name)` variables. `shelf_delay` is `SWARM_SHELF_DELAY` for Swarm and none for a
   tool that is run. `run_review_tool` runs the command with the `new` arguments until a run has succeeded and the
   `update` ones after, with the variables expanded and a relative program joined to the workspace root, as Windows

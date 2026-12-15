@@ -22,7 +22,7 @@ from .jobs import Job, Result, job, ok, workspace
 from .log import log
 from .words import command
 from .per_commit import PerCommitJob, StepJob
-from .review_tools import SWARM, push_review, resolve_review_tool, runs_command, shelf_delay
+from .review_tools import SWARM, push_review, review_tool_to_record, runs_command, shelf_delay
 from .update import UpdateJob
 
 
@@ -200,11 +200,7 @@ def _review_tool(review: bool, review_tool: str | None, no_alias: bool) -> str |
     """The review tool of the review new creates, None without --review; raise CommandError if refused."""
     if not review:
         return None
-    tool = resolve_review_tool(review_tool, workspace().dir)
-    if runs_command(tool) and no_alias:
-        raise CommandError(f'Review tool {tool} needs the alias to record the tool for later updates. '
-                           'Leave out --no-alias.')
-    return tool
+    return review_tool_to_record(review_tool, workspace().dir, not no_alias, 'Leave out --no-alias.')
 
 
 @job('Creating changelist')

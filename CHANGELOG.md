@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `new` and `update` shelve once per commit by default, and the alias records `--no-per-commit` for later
+  updates
+
 ## 0.16.0
 
 - `--output tree` shows the steps nested, `--output json` as JSON lines for agents; `core.output` sets the default

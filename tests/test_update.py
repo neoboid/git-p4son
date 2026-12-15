@@ -4,7 +4,14 @@ import shlex
 import unittest
 from unittest import mock
 
-from git_p4son.changelist_store import find_record, Record, save_changelist_alias, set_review_tool
+from git_p4son.changelist_store import (
+    find_per_commit,
+    find_record,
+    Record,
+    save_changelist_alias,
+    set_per_commit,
+    set_review_tool,
+)
 from git_p4son.common import CommandError
 from git_p4son.git import author_dates
 from git_p4son.git_backend import GitBackend
@@ -283,7 +290,7 @@ class TestUpdatePerCommit(UpdateTestCase):
         messages = []
         patch_steps(self, UpdateJob,
                     lambda args: messages.append(args.message))
-        self.update('-m', 'One\nTwo')
+        self.update('--shelve', '-m', 'One\nTwo')
         self.assertEqual(messages, ['One\nTwo', None])
         self.assertEqual(self.p4.pending['101'][:2], ['One', 'Two'])
 
@@ -292,9 +299,14 @@ class TestUpdatePerCommit(UpdateTestCase):
                          'update', 'feat', '--per-commit', '-b', 'main'])
         self.assertEqual(self.p4.pending['101'], FEATURE_DESCRIPTION)
 
-    def test_no_commits(self):
-        self.command_fails(update_command, ['update', '101', '--per-commit', '-b', 'feature'],
-                           message='No commits found')
+    def test_one_commit_or_none_makes_one_pass(self):
+        for base, shelves in (('feature', 1), ('HEAD~1', 1)):
+            with self.subTest(base=base):
+                self.p4.calls.clear()
+                out = self.run_command(
+                    update_command, ['update', '101', '--shelve', '-b', base])
+                self.assertNotIn('Step 1', out)
+                self.assertEqual(len(self.shelves()), shelves)
 
     def test_failure_says_how_to_resume(self):
         """The hint resumes after the last commit that worked, with the same flags."""
@@ -319,24 +331,75 @@ class TestUpdatePerCommit(UpdateTestCase):
         """The description may not have been saved, so the hint passes the message on."""
         main = self.git('rev-parse', 'main')
         error = self.fail_first_step(
-            ['update', '101', '--per-commit', '-b', 'main', '-m', '-WIP title'])
+            ['update', '101', '--per-commit', '--shelve', '-b', 'main', '-m', '-WIP title'])
         self.assertTrue(error.endswith(
-            f"resume with: {self.p4son_command} update 101 --per-commit '--message=-WIP title' -b {main}"), error)
+            f"resume with: {self.p4son_command} update 101 --shelve --per-commit '--message=-WIP title' -b {main}"),
+            error)
 
     def test_failed_first_step_resumes_with_the_message_file(self):
         main = self.git('rev-parse', 'main')
-        error = self.fail_first_step(['update', '101', '--per-commit', '-b', 'main', '-F', '/tmp/msg.txt'],
+        error = self.fail_first_step(['update', '101', '--per-commit', '--shelve', '-b', 'main', '-F', '/tmp/msg.txt'],
                                      message='From the file')
         self.assertTrue(error.endswith(
-            f'resume with: {self.p4son_command} update 101 --per-commit -F /tmp/msg.txt -b {main}'), error)
+            f'resume with: {self.p4son_command} update 101 --shelve --per-commit -F /tmp/msg.txt -b {main}'), error)
 
     def test_dry_run_prints_the_steps(self):
-        out = self.update('--dry-run')
+        out = self.update('--dry-run', '--shelve')
         self.assertRegex(out, r'Step 1 of 2: \w+ Change a\nStep 2 of 2: \w+ Replace b with c\n'
-                         rf'\[ok\] Would run 2 steps, {self.p4son_command} update 101\n')
-        # Only the reads that check the CL is the user's.
+                         rf'\[ok\] Would run 2 steps, {self.p4son_command} update 101 --shelve\n')
+        # Only reads: whether the CL is the user's, and its files are at the latest revision.
+        self.assertEqual([call for call in self.p4.calls if call[0]
+                         != '-ztag' and call[:2] != ['-x', '-']], [])
+
+
+class TestUpdatePerCommitByDefault(UpdateTestCase):
+    """update of CL 101, which new recorded for the two commits on branch feature, two commits later."""
+
+    def setUp(self):
+        super().setUp()
+        self.sleep = start_patch(self, 'git_p4son.per_commit.time.sleep')
+        self.commit_change_c()
+        self.edit('a.txt', 'a3\n')
+        self.commit('Change a again')
+
+    def test_shelve_shelves_each_new_commit(self):
+        self.update('--shelve')
+        self.assertEqual(len(self.shelves()), 2)
         self.assertEqual(
-            self.p4.calls, [['-ztag', 'describe', '-s', '-m1', '101'], ['-ztag', 'info']])
+            self.p4.pending['101'][-2:], ['3. Change c', '4. Change a again'])
+
+    def test_no_per_commit_shelves_once_and_later_updates_follow_it(self):
+        self.update('--shelve', '--no-per-commit')
+        self.assertEqual(len(self.shelves()), 1)
+        self.assertFalse(find_per_commit('101', self.ws))
+        self.edit('c.txt', 'c3\n')
+        self.commit('Change c again')
+        self.edit('a.txt', 'a4\n')
+        self.commit('Change a a third time')
+        self.update('--shelve')
+        self.assertEqual(len(self.shelves()), 2)
+
+    def test_per_commit_is_recorded_even_without_shelving(self):
+        set_per_commit('101', False, self.ws)
+        out = self.update('--per-commit')
+        self.assertNotIn('Step 1', out)
+        self.assertTrue(find_per_commit('101', self.ws))
+
+    def test_a_dry_run_records_nothing(self):
+        self.update('--shelve', '--no-per-commit', '--dry-run')
+        self.assertTrue(find_per_commit('101', self.ws))
+
+    def test_no_edit_updates_only_the_description(self):
+        self.update('--no-edit', '--per-commit', '-m', 'New title')
+        self.assertEqual(self.p4.pending['101'][0], 'New title')
+        self.assertEqual(self.shelves(), [])
+
+
+class TestUpdatePerCommitWithNothingNew(UpdateTestCase):
+    def test_shelves_once(self):
+        self.update('--shelve', '--per-commit', '-m', 'New title')
+        self.assertEqual(self.p4.pending['101'][0], 'New title')
+        self.assertEqual(len(self.shelves()), 1)
 
 
 class TestUpdatePerCommitRelativeBase(P4RepoTestCase):
@@ -421,10 +484,6 @@ class TestUpdateIncluded(IncludedTestCase):
                          '1. Change a', '2. Replace b with c', '3. Change c', '4. Add d'])
         self.assertEqual(self.included(), 4)
 
-    def test_per_commit_with_nothing_new_is_refused(self):
-        self.update_fails(
-            '--per-commit', message='CL 101 already includes the 2 commits since main')
-
     def test_per_commit_refuses_a_base(self):
         self.commit_change_c()
         self.update_fails('--per-commit', '-b', 'main',
@@ -444,9 +503,9 @@ class TestUpdateIncluded(IncludedTestCase):
         self.commit('Change d')
         patch_steps(self, UpdateJob, fail_steps(
             CommandError('p4 said no'), at=2))
-        self.command_fails(update_command, ['update', '101', '--per-commit'],
-                           message=rf'resume with: {self.p4son_command} update 101 --per-commit$')
-        self.update('--per-commit')
+        self.command_fails(update_command, ['update', '101', '--per-commit', '--shelve'],
+                           message=rf'resume with: {self.p4son_command} update 101 --shelve --per-commit$')
+        self.update('--per-commit', '--shelve')
         self.assertEqual(self.included(), 4)
 
     def test_a_dry_run_leaves_the_record(self):
@@ -486,10 +545,6 @@ class TestUpdateIncluded(IncludedTestCase):
         self.update()
         self.assertEqual(self.p4.pending['101'][-1], '3. Add d')
         self.assertIn('d.txt', self.p4.opened)
-
-    def test_per_commit_with_no_edit_is_refused(self):
-        self.commit_change_c()
-        self.update_fails('--per-commit', '--no-edit', message='--no-edit')
 
 
 class TestUpdateOnAnOldSync(UpdateTestCase):
@@ -824,14 +879,13 @@ class TestUpdateIncludedGitRewrites(IncludedTestCase):
         self.assertEqual(self.p4.pending['101'][3:], [
                          '1. Change a', '2. Replace b with c', '3. Change c'])
 
-    def test_per_commit_with_a_drop_and_nothing_new_warns_once(self):
+    def test_per_commit_with_a_drop_and_nothing_new_updates_once_and_warns_once(self):
         self.git('rebase', '-q', '--onto', 'main', 'HEAD~1')
-        self.command_fails(update_command, [
-                           'update', 'feat', '--per-commit'], message='already includes the 1 commit')
-        with captured_output() as out, self.assertRaisesRegex(CommandError, 'already includes'), \
-                self.command_args(['update', 'feat', '--per-commit']) as args:
-            update_command(args)
-        self.assertNotIn('Gone from the branch', out.getvalue())
+        self.assertIn('Gone from the branch', self.run_command(
+            update_command, ['update', 'feat', '--per-commit', '--shelve']))
+        self.assertEqual(len(self.shelves()), 1)
+        self.assertNotIn('Gone from the branch', self.run_command(
+            update_command, ['update', 'feat', '--per-commit', '--shelve']))
 
     def amend_adding_n(self):
         """Amend the last commit with a new file, n.txt, keeping its identity."""

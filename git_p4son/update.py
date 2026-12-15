@@ -4,9 +4,10 @@ import argparse
 import shlex
 from dataclasses import dataclass, replace
 
-from .changelist_store import Record, Review, find_record, find_review, load_changelist_alias, update_record
+from .changelist_store import Record, Review, find_per_commit, find_record, find_review, load_changelist_alias, \
+    set_per_commit, update_record
 from .common import CommandError
-from .git import get_head_subject
+from .git import get_commits_since, get_head_subject, resolve_commit
 from .included import Plan, catch_up_subject, included_count, plan_update, resolve_recorded_base
 from .lib import check_at_latest_revision, check_own_pending, edit_and_shelve, update_changelist
 from .jobs import Job, Result, job, ok, warn, workspace
@@ -19,21 +20,6 @@ from .review_tools import push_review, review_tool_config, runs_command, shelf_d
 def _shelf_delay(review: Review | None) -> int | None:
     """Seconds to sleep between the shelves of the CL whose review an alias records as review."""
     return shelf_delay(None if review is None else review.tool)
-
-
-def _check_per_commit(changelist: str, no_edit: bool) -> None:
-    """Raise CommandError if the per-commit loop can't run, as with --no-edit."""
-    if no_edit:
-        raise CommandError(f'--no-edit opens no files, so CL {changelist} can\'t include its new commits, and '
-                           '--per-commit has nothing to do. Leave out --no-edit, or --per-commit to change only the '
-                           'description.')
-
-
-def _check_anything_new(plan: Plan, changelist: str) -> None:
-    """Raise CommandError if the per-commit loop would have no commit to run on."""
-    if not plan.subjects:
-        raise CommandError(f'CL {changelist} already includes the {plural(included_count(plan.kept), "commit")} '
-                           f'since {plan.current.base}.')
 
 
 def _dropped_warning(plan: Plan, changelist: str) -> str | None:
@@ -58,7 +44,8 @@ def _new_commits(plan: Plan | None, no_edit: bool) -> list[str] | None:
 class UpdateJob(Job[None]):
     """Update an existing changelist from the git change: the update command, as a job of its options.
 
-    base_branch is resolved, by the backend, and base_given as typed, for messages."""
+    base_branch is resolved, by the backend, and base_given as typed, for messages. per_commit is None unless
+    given."""
     changelist: str
     base_branch: str | None = None
     base_given: str | None = None
@@ -68,7 +55,7 @@ class UpdateJob(Job[None]):
     no_edit: bool = False
     shelve: bool = False
     ignore_out_of_date: bool = False
-    per_commit: bool = False
+    per_commit: bool | None = None
     # An update a per-commit run starts for one of its commits, which leaves the run's checks to the run.
     per_commit_step: bool = False
     dry_run: bool = False
@@ -87,8 +74,7 @@ class UpdateJob(Job[None]):
     @property
     def checks_base(self) -> bool:
         """Whether update checks its base, as cli does for new's: once, where files are opened."""
-        # --per-commit checks out each commit, which needs a clean workspace, as opening files does.
-        return not self.per_commit_step and (not self.no_edit or self.per_commit)
+        return not self.per_commit_step and not self.no_edit
 
     @property
     def skips_latest_check(self) -> bool:
@@ -98,7 +84,7 @@ class UpdateJob(Job[None]):
         """The update a per-commit run starts for each commit, with its base and message."""
         return lambda number, base, message: replace(
             self, changelist=changelist, base_branch=base, base_given=base, message=message, message_file=None,
-            per_commit=False, per_commit_step=True, dry_run=False)
+            per_commit_step=True, dry_run=False)
 
     def command_line(self, changelist: str) -> list[str]:
         """The update for every commit, as a command line, for the hints that resume or rerun it."""
@@ -116,6 +102,12 @@ class UpdateJob(Job[None]):
         # A per-commit run checks once, before its steps.
         if not self.per_commit_step:
             check_pending(changelist, workspace_dir)
+            if self.per_commit is not None and not self.dry_run:
+                set_per_commit(changelist, self.per_commit, workspace_dir)
+        # Only a run that shelves and opens files has a shelf per commit to give.
+        per_commit = (not self.per_commit_step and self.shelve and not self.no_edit
+                      and (self.per_commit if self.per_commit is not None else find_per_commit(changelist,
+                                                                                               workspace_dir)))
 
         revision = backend.revision
         review = find_review(changelist, workspace_dir)
@@ -133,15 +125,19 @@ class UpdateJob(Job[None]):
             if self.shelve:
                 check_at_latest_revision(workspace_dir, None if self.no_edit else base_branch, changelist, revision,
                                          skip=self.skips_latest_check)
+            # As with a record: with one commit or none, one pass does what's asked.
+            per_commit = per_commit and count_commits(
+                base_branch, revision) > 1
         else:
             plan = PlanJob(
                 self, found[1], found[0], changelist, given, revision, report_dropped=True)()
-            if self.per_commit:
+            # With one new commit or none, one pass does what's asked.
+            per_commit = per_commit and len(plan.subjects) > 1
+            if per_commit:
                 # Recorded now: the steps, each planning on its own from the record, find a -b that replaced a lost
                 # base, and neither they nor a refused run warn about dropped commits again.
                 if (plan.dropped or plan.current.base != found[1].base) and not self.dry_run:
                     update_record(plan.alias, plan.kept, workspace_dir)
-                _check_per_commit(changelist, self.no_edit)
             if self.shelve:
                 check_at_latest_revision(workspace_dir, None if self.no_edit else plan.start, changelist, revision,
                                          skip=self.skips_latest_check)
@@ -152,15 +148,13 @@ class UpdateJob(Job[None]):
                         changelist, workspace_dir) or found
                     plan = PlanJob(self, record, alias,
                                    changelist, given, revision)()
-                if plan.catch_up is not None and not self.per_commit and len(plan.subjects) > 1:
+                if plan.catch_up is not None and not per_commit and len(plan.subjects) > 1:
                     self._shelve_twice(plan, plan.catch_up, changelist, review)
                     return ok(f'Shelved CL {changelist} at the catch-up, then at the tip')
-            if self.per_commit:
-                _check_anything_new(plan, changelist)
             base_branch = plan.start
         assert base_branch is not None
 
-        if self.per_commit:
+        if per_commit:
             self._per_commit(changelist, base_branch, plan, review)()
             return ok(f'Updated CL {changelist} once per commit')
 
@@ -191,7 +185,7 @@ class UpdateJob(Job[None]):
         return PerCommitJob(
             f'Updating CL {changelist} once per commit', self.step(changelist),
             base_branch if plan is None else plan.after,
-            sleep=_shelf_delay(review) if self.shelve else None, dry_run=self.dry_run,
+            sleep=_shelf_delay(review), dry_run=self.dry_run,
             first=step, rest=step, message=self.message, message_file=self.message_file,
             base_to='every step' if plan is None else 'no step')
 
@@ -209,6 +203,14 @@ class UpdateJob(Job[None]):
             # The record keeps the catch-up until it is included, so the same command finishes either step.
             error.add_note(f'After fixing the problem, run "{rerun}" again.')
             raise
+
+
+@job('Counting commits')
+def count_commits(base_branch: str, revision: str) -> Result[int]:
+    workspace_dir = workspace().dir
+    count = len(get_commits_since(resolve_commit(
+        base_branch, workspace_dir), workspace_dir, revision))
+    return ok(plural(count, 'commit'), count)
 
 
 @job('Resolving alias')

@@ -129,14 +129,15 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   review tool first (`resolve_review_tool`) and shelves, recording the tool in the alias, Swarm included; Swarm gets a
   `#review` keyword, and any other tool runs after the shelve (`push_review`), before the record counts the commits.
   `--shelve` only shelves. A failure once the CL exists names the `update` that finishes it. Requires a clean git
-  workspace. `NewJob` holds the options. `--per-commit` instead builds the changelist commit by commit through a
-  `PerCommitJob`, running the `NewJob` itself on the first commit and an `UpdateJob` on the others (`NewJob.step`), both
-  shelving with `--shelve` or `--review`, with `shelf_delay` between them. Before shelving, `check_at_latest_revision`
+  workspace. `NewJob` holds the options. A `new` that shelves instead builds the changelist commit by commit
+  (`runs_per_commit`), unless `--no-per-commit` or `--no-alias`, through a `PerCommitJob`, running the `NewJob` itself
+  on the first commit and an `UpdateJob` on the others (`NewJob.step`), both shelving, with `shelf_delay` between them.
+  The alias records `--no-per-commit` (`per_commit`). Before shelving, `check_at_latest_revision`
   refuses files of the change that aren't at the latest revision, unless `--ignore-out-of-date`; a per-commit run checks
   every commit once, and its steps (`per_commit_step`) skip it.
 
 - **`update.py`** - Updates an existing changelist, named by number or alias, once `check_own_pending` accepts it (once
-  per `--per-commit` run, not in its steps). With a record (`find_record`), it folds in the commits after the included
+  per per-commit run, not in its steps). With a record (`find_record`), it folds in the commits after the included
   ones, through `included.plan_update`, appending their subjects; without one, it merges the commits since `-b` into its
   description by subject (`update_changelist`). Then `edit_and_shelve`, after a shelve the review tool an alias records
   for the CL (`find_review`, looked up once and checked before shelving), through `push_review`, and the record's new
@@ -144,10 +145,12 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   commit would replay earlier updates' renames and deletes against what p4 has opened. `plan_update` refuses `-b` unless
   it replaces a base that no longer resolves. A shelving update first runs `check_at_latest_revision` over the files
   since there and the files opened in the CL, unless `--ignore-out-of-date` or a step. `UpdateJob` holds the options,
-  `PlanJob` plans and `CatchUpJob` inserts the catch-up commit. `--per-commit` instead updates once per commit after the
-  included ones through a `PerCommitJob` of `UpdateJob`s (`UpdateJob.step`), with `shelf_delay` between shelving steps,
-  each step without `-b`, so it opens files from the record's base commit too. Requires a clean git workspace unless
-  `--no-edit` is given.
+  `PlanJob` plans and `CatchUpJob` inserts the catch-up commit. An update that shelves and opens files, with more than
+  one new commit or without a record, instead updates once per commit after the included ones, unless
+  `--no-per-commit` or the alias says to shelve once (`find_per_commit`), through a `PerCommitJob` of `UpdateJob`s
+  (`UpdateJob.step`), with `shelf_delay` between them, each step without `-b`, so it opens files from the record's base
+  commit too. A given `--per-commit` or `--no-per-commit` is recorded in every alias of the CL (`set_per_commit`).
+  Requires a clean git workspace unless `--no-edit` is given.
 
 - **`included.py`** - The commits a changelist includes: `new_record` for `new`, and `plan_update`, which checks the
   included commits' identities (`Backend.commit_identities`), finds dropped ones, and works out where `update` starts
@@ -156,7 +159,7 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   an empty catch-up commit, named after the base's last sync and the cherry-picks since it (`sync_state`), which
   `update` inserts through `Backend.insert_empty_after` before planning again.
 
-- **`review`** - Has no module: its parser runs `new_command` as `new --review --per-commit`.
+- **`review`** - Has no module: its parser runs `new_command` as `new --review`.
 
 - **`list_changes.py`** - The `list-changes` command: prints the numbered commit subjects since a base branch, the
   command's result, logged from its job with `log.result`. `--porcelain` sets the parser's `quiet`, as `alias show`
@@ -236,7 +239,7 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   refusal, which an abort catches.
 
 - **`per_commit.py`** - `PerCommitJob` runs a job on each commit since a base branch, with that commit checked out
-  through the backend, for `new --per-commit` and `update --per-commit`. Its `make_step` (`StepJob`) builds each
+  through the backend, for `new` and `update` when they shelve per commit. Its `make_step` (`StepJob`) builds each
   step's job from its number, the base and the message: the caller's own job with its options replaced, as a step,
   so nothing is parsed again, and the steps skip `run_command`, whose clean check runs once, before them. The base is
   resolved once to a SHA and given to the steps `base_to` names; the base's name goes to every step, as the steps get

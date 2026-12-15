@@ -621,8 +621,8 @@ the commits. Optionally shelve it, or create a review in Swarm or another [revie
 
 ```sh
 git p4son new [-b BASE_BRANCH] [-m <message> | -F <file>] [alias] [--force] [--dry-run]
-              [--no-alias] [--no-commit-list] [--shelve] [--review] [--review-tool NAME] [--per-commit]
-              [--ignore-out-of-date]
+              [--no-alias] [--no-commit-list] [--shelve] [--review] [--review-tool NAME]
+              [--per-commit | --no-per-commit] [--ignore-out-of-date]
 ```
 
 **Arguments:**
@@ -648,8 +648,9 @@ git p4son new [-b BASE_BRANCH] [-m <message> | -F <file>] [alias] [--force] [--d
 - `--review-tool NAME`: Push the review to this review tool instead of the default one: `swarm`, or a
   `[review-tool.NAME]` in `.git-p4son/config.toml`. Implies `--review`. The alias records the tool, Swarm included,
   which `update --shelve` then runs
-- `--per-commit`: Create the changelist on the first commit since the base branch, then update it once per later
-  commit, as described below. Refuses `--no-alias`
+- `--per-commit`, `--no-per-commit`: With `--shelve` or `--review`, give each commit a shelf of its own, the
+  default, or shelve once for the whole change. The alias records the choice, which `update` follows. Without
+  shelving, `new` makes one pass either way. With `--no-alias`, `new` shelves once, and refuses `--per-commit`
 - `--ignore-out-of-date`: Shelve even if files in the change are not at the latest revision (see
   [Shelving only files at the latest revision](#shelving-only-files-at-the-latest-revision))
 
@@ -678,7 +679,8 @@ git p4son new -m "Add feature" -b main
 git p4son new -m "Fix bug" myalias -b main
 git p4son new -m "Fix bug" --no-alias -b HEAD~1
 git p4son new -m "New feature" --review -b main
-git p4son new -m "New feature" --shelve --per-commit -b main   # a shelf per commit, without a Swarm review
+git p4son new -m "New feature" --shelve -b main   # a shelf per commit, without a Swarm review
+git p4son new -m "New feature" --review --no-per-commit -b main   # one shelf for the whole change
 ```
 
 Opening files requires a clean git workspace, untracked files included; `new` refuses to run otherwise. It also
@@ -686,12 +688,12 @@ requires the change to be [based on the latest sync](#opening-only-changes-based
 files, unchanged ones are reverted (see
 [Keeping the changelist in sync with git](#keeping-the-changelist-in-sync-with-git)).
 
-With `--per-commit`, `new` checks out the first commit since the base branch and runs `git p4son new` on it, then
-checks out each later commit and runs `git p4son update` on it, and finally returns to where you started. With
-`--shelve` or `--review`, every step shelves, so each commit shows up as its own patch in the review. With Swarm,
-every step but the last sleeps 5 seconds to give Perforce/Swarm time to process the shelf; another review tool runs
-once per step instead. It needs a clean git workspace even with `--dry-run`. [`review`](#review-command) is
-`new --review --per-commit`, and describes the steps, the dry run and resuming after a failed step.
+With `--shelve` or `--review`, unless `--no-per-commit`, `new` checks out the first commit since the base branch
+and runs `git p4son new` on it, then checks out each later commit and runs `git p4son update` on it, and finally
+returns to where you started. Every step shelves, so each commit shows up as its own patch in the review. With
+Swarm, every step but the last sleeps 5 seconds to give Perforce/Swarm time to process the shelf; another review tool
+runs once per step instead. It needs a clean git workspace even with `--dry-run`. [`review`](#review-command) is
+`new --review`, and describes the steps, the dry run and resuming after a failed step.
 
 ### Update Command
 
@@ -706,7 +708,7 @@ changing anything, `update` refuses a changelist that isn't pending, yours and o
 
 ```sh
 git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRANCH] [--dry-run]
-                 [--no-commit-list] [--no-edit] [--shelve] [--per-commit] [--ignore-out-of-date]
+                 [--no-commit-list] [--no-edit] [--shelve] [--per-commit | --no-per-commit] [--ignore-out-of-date]
 ```
 
 **Arguments:**
@@ -728,21 +730,20 @@ git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRA
   appended nor counted, so the next update that opens files includes them
 - `--shelve`: Re-shelve the changelist after updating. For a review in a [review tool](#review-tools) other than
   Swarm, as the alias records it, the tool then runs for the new shelf
-- `--per-commit`: Update the changelist once per commit it doesn't include yet, or since the base branch without
-  a record, oldest first, with each commit checked out in turn. With `--shelve`, steps sleep 5 seconds between them
-  to give Perforce/Swarm time to process each shelf, unless another review tool has the changelist. `--dry-run`
-  prints the steps, one per commit
+- `--per-commit`, `--no-per-commit`: With `--shelve`, give each new commit a shelf of its own, or shelve them
+  together, as [described below](#one-update-per-commit). By default as the changelist's alias records, which `new`
+  sets, else per commit. Given, the alias records it for later updates
 - `--ignore-out-of-date`: Shelve even if files in the change or the changelist are not at the latest revision (see
   [Shelving only files at the latest revision](#shelving-only-files-at-the-latest-revision))
 
 **Examples:**
 ```sh
 git p4son update              # fold the new commits into the changelist for the current branch
-git p4son update --shelve     # update and re-shelve
+git p4son update --shelve     # update and re-shelve, a shelf per new commit unless the alias says otherwise
+git p4son update --shelve --no-per-commit   # one shelf for the new commits, and for later updates too
 git p4son update 12345
 git p4son update -F description.txt   # replace the message, e.g. after review feedback
-git p4son update --per-commit --shelve   # one shelf for each commit the changelist doesn't include yet
-git p4son update 12345 -b HEAD~2 --per-commit --shelve   # no record: the last two commits
+git p4son update 12345 -b HEAD~2 --shelve   # no record: a shelf for each of the last two commits
 ```
 
 #### Which commits are new
@@ -778,11 +779,15 @@ commit list with the same subject, the others are appended, and the list is renu
 
 #### One update per commit
 
-With `--per-commit`, `update` checks out each new commit in turn, oldest first, updates the changelist on it, and
-returns to where you started. With `--shelve`, each commit gets a shelf of its own, so it shows up as its own patch in
-the review. Without a record, give the range with `-b`, such as `-b HEAD~2` for the last two commits; with one, `-b`
-is refused, as it would shelve included commits again. `-m`/`-F` applies to the first step only, and the run needs a
-clean git workspace even with `--no-edit`.
+When it shelves, unless the changelist is shelved once for the whole change, `update` checks out each new commit in
+turn, oldest first, updates the changelist on it, and returns to where you started. Each commit gets a shelf of its
+own, so it shows up as its own patch in the review. With Swarm, steps sleep 5 seconds between them to give
+Perforce/Swarm time to process each shelf; another review tool runs once per step instead. Without a record, give the
+range with `-b`, such as `-b HEAD~2` for the last two commits; with one, `-b` is refused, as it would shelve included
+commits again. `-m`/`-F` applies to the first step only, and `--dry-run` prints the steps, one per commit.
+
+With one new commit or none, or without shelving, or with `--no-edit`, `update` makes one pass, whatever the
+setting.
 
 If a step fails, `update` returns to where you started and names the commit that failed, with the command that
 resumes after the last commit that worked. With a record, running the same command again does the same.
@@ -824,8 +829,8 @@ be an edit of that revision. A branch forked before the latest sync still holds 
 there, a file the sync changed would show in the review as undoing what others submitted, and would be submitted
 that way without a resolve. So before opening files, `new`, `update` and `review` check that the change contains the
 sync branch's latest commit, whatever `-b` says, and refuse otherwise. Rebase the branch onto the sync branch, or onto
-a branch that is rebased on it, and run the command again. `update --no-edit` opens nothing and skips the check,
-except with `--per-commit`. Without the sync branch, such as after it was renamed, they refuse too: set
+a branch that is rebased on it, and run the command again. `update --no-edit` opens nothing and skips the check.
+Without the sync branch, such as after it was renamed, they refuse too: set
 `[sync] branch` in `.git-p4son/config.toml` to the branch you sync onto.
 
 The same check refuses a merge commit anywhere above the sync branch, whether it merged the sync branch or another
@@ -854,13 +859,13 @@ those. A file is out of date when someone has submitted a newer revision, delete
 since your last sync. Shelved, it would show in the review against an older revision, and the changelist would need a
 resolve before it is submitted, so the command lists the files and refuses, before it changes anything. Run
 `git p4son sync`, rebase the change onto it and run the command again, or pass `--ignore-out-of-date` to shelve
-anyway; the command it gives to resume or rerun after a failure keeps the option. With `--per-commit`, the check
-covers every commit once, before the first step. Without shelving there is no check.
+anyway; the command it gives to resume or rerun after a failure keeps the option. A run that shelves per commit
+checks every commit once, before the first step. Without shelving there is no check.
 
 ### Review Command
 
 Create a review with one shelf per commit, so each commit is a patch of its own. `review` is short for
-`git p4son new --review --per-commit`:
+`git p4son new --review`:
 
 ```sh
 git p4son review [-b BASE_BRANCH] [alias] [-m <message> | -F <file>] [--force] [--dry-run] [--no-commit-list]
@@ -1594,14 +1599,14 @@ Hooks must not run ordinary jj commands, which would wait for the lock their cal
 as `jj --at-op=@ log` are fine, and a hook that runs git-p4son itself needs `--backend git`, which reuses the
 caller's lock.
 
-`review`, `new --per-commit` and `update --per-commit` run once per commit since the base, as they do in git. Under
-jj's lock, each step puts its commit's files on disk with git, and the working change's files go back at the end,
-also when a step fails, so jj sees no change. Untracked and ignored files are left alone. They refuse to start if
-files changed after jj's snapshot, as the checkouts would overwrite them:
+`review`, and `new` and `update` when they shelve per commit, run once per commit since the base, as they do in
+git. Under jj's lock, each step puts its commit's files on disk with git, and the working change's files go back at
+the end, also when a step fails, so jj sees no change. Untracked and ignored files are left alone. They refuse to
+start if files changed after jj's snapshot, as the checkouts would overwrite them:
 
 ```sh
 git p4son review -b main
-git p4son update --per-commit --shelve
+git p4son update --shelve
 ```
 
 To use the git workflow on purpose, put `--backend git` **before** the command. This uses git branches, `HEAD` and

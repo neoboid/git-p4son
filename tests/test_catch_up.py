@@ -16,7 +16,8 @@ M = ''.join(f'{line}\n' for line in range(1, 9))
 
 
 class CatchUpTestCase(P4RepoTestCase):
-    """CL 102, from branch feature's Edit m top and Add n, shelved as a review if REVIEW; main may then sync CL 103."""
+    """CL 102, from branch feature's Edit m top and Add n, shelved as a review if REVIEW, once for the change; main may
+    then sync CL 103."""
 
     REVIEW = True
 
@@ -30,7 +31,7 @@ class CatchUpTestCase(P4RepoTestCase):
         self.commit('Add n')
         review = ['--review'] if self.REVIEW else []
         self.run_command(
-            new_command, ['new', 'feat', '-m', 'Feature', '-b', 'main', *review])
+            new_command, ['new', 'feat', '-m', 'Feature', '-b', 'main', '--no-per-commit', *review])
 
     def setUp(self):
         super().setUp()

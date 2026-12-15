@@ -44,7 +44,7 @@ git p4son review -m "My fancy feature"
 # Address review feedback, then add the new commit to the changelist and the review
 git add .
 git commit -m "Address review feedback"
-git p4son update --shelve
+git p4son update   # a changelist with a shelf is shelved again
 
 # After approval, submit in P4V, then sync and clean up
 git checkout main
@@ -78,7 +78,7 @@ jj p4son review -m "My fancy feature"
 # After review feedback, add a change and move the bookmark to it
 jj new -m "Address review feedback"
 jj bookmark set my-fancy-feature -r @
-jj p4son update --shelve
+jj p4son update
 
 # After approval, submit in P4V, abandon the submitted changes, which deletes the
 # bookmark too, then sync and clean up
@@ -708,7 +708,8 @@ changing anything, `update` refuses a changelist that isn't pending, yours and o
 
 ```sh
 git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRANCH] [--dry-run]
-                 [--no-commit-list] [--no-edit] [--shelve] [--per-commit | --no-per-commit] [--ignore-out-of-date]
+                 [--no-commit-list] [--no-edit] [--shelve | --no-shelve] [--per-commit | --no-per-commit]
+                 [--ignore-out-of-date]
 ```
 
 **Arguments:**
@@ -728,8 +729,10 @@ git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRA
   touched at all
 - `--no-edit`: Skip opening changed files for edit in Perforce. With a record, the new commits are then neither
   appended nor counted, so the next update that opens files includes them
-- `--shelve`: Re-shelve the changelist after updating. For a review in a [review tool](#review-tools) other than
-  Swarm, as the alias records it, the tool then runs for the new shelf
+- `--shelve`, `--no-shelve`: Re-shelve the changelist after updating, or not. By default `update` shelves a
+  changelist that has a shelf, as its alias's record shows, made by `new --shelve`, `new --review` or an earlier
+  `update --shelve`, unless `--no-edit`. A changelist no alias records is shelved only with `--shelve`. For a review
+  in a [review tool](#review-tools) other than Swarm, as the alias records it, the tool then runs for the new shelf
 - `--per-commit`, `--no-per-commit`: With `--shelve`, give each new commit a shelf of its own, or shelve them
   together, as [described below](#one-update-per-commit). By default as the changelist's alias records, which `new`
   sets, else per commit. Given, the alias records it for later updates
@@ -738,8 +741,9 @@ git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRA
 
 **Examples:**
 ```sh
-git p4son update              # fold the new commits into the changelist for the current branch
-git p4son update --shelve     # update and re-shelve, a shelf per new commit unless the alias says otherwise
+git p4son update              # fold the new commits into the changelist, and re-shelve it if it has a shelf
+git p4son update --shelve     # update and shelve, a shelf per new commit unless the alias says otherwise
+git p4son update --no-shelve  # update a shelved changelist without shelving, such as to build and test first
 git p4son update --shelve --no-per-commit   # one shelf for the new commits, and for later updates too
 git p4son update 12345
 git p4son update -F description.txt   # replace the message, e.g. after review feedback
@@ -769,7 +773,8 @@ A shelf holds whole files, so after a sync that changed files the changelist tou
 sync's changes into your next patch. So when `update --shelve` finds you synced and rebased, it first inserts an empty
 commit, `Rebase onto CL <N>`, after the last included commit, and shelves it on its own: its patch holds what the sync
 changed. After a [cherry-pick](#cherry-pick-command) it names those too: `Rebase onto CL <N> with cherry-picks <X>,
-<Y>`. An update without `--shelve` leaves this to the next one that shelves, and a dry run says what it would insert.
+<Y>`. An update that doesn't shelve leaves this to the next one that does, and a dry run says what it would
+insert.
 
 #### Changelists without a record
 
@@ -1494,7 +1499,7 @@ jj new main -m "Fix login"
 jj bookmark create fix-login
 jj p4son new -b main --review
 # Edit more files
-jj p4son update --shelve
+jj p4son update
 ```
 
 ### Syncing a bookmark

@@ -6,6 +6,7 @@ from unittest import mock
 
 from git_p4son.changelist_store import (
     find_per_commit,
+    delete_changelist_alias,
     find_record,
     Record,
     save_changelist_alias,
@@ -545,6 +546,65 @@ class TestUpdateIncluded(IncludedTestCase):
         self.update()
         self.assertEqual(self.p4.pending['101'][-1], '3. Add d')
         self.assertIn('d.txt', self.p4.opened)
+
+
+class TestUpdateShelvesAShelvedCL(IncludedTestCase):
+    """update of CL 101, which new made without shelving; once it has a shelf, update shelves it by default."""
+
+    def shelve_once(self):
+        self.update('--shelve')
+        self.p4.calls.clear()
+
+    def test_a_cl_without_a_shelf_is_not_shelved(self):
+        self.commit_change_c()
+        self.update()
+        self.assertEqual(self.shelves(), [])
+
+    def test_a_cl_with_a_shelf_is_shelved(self):
+        self.shelve_once()
+        self.commit_change_c()
+        self.update()
+        self.assertEqual(len(self.shelves()), 1)
+
+    def test_no_shelve_skips_it_for_that_update_only(self):
+        self.shelve_once()
+        self.commit_change_c()
+        self.update('--no-shelve')
+        self.assertEqual(self.shelves(), [])
+        self.edit('a.txt', 'a3\n')
+        self.commit('Change a again')
+        self.update()
+        self.assertEqual(len(self.shelves()), 1)
+
+    def test_no_edit_does_not_shelve(self):
+        self.shelve_once()
+        self.update('--no-edit', '-m', 'New title')
+        self.assertEqual(self.p4.pending['101'][0], 'New title')
+        self.assertEqual(self.shelves(), [])
+
+    def test_a_cl_with_no_alias_is_not_shelved(self):
+        self.shelve_once()
+        delete_changelist_alias('feat', self.ws)
+        self.commit_change_c()
+        self.run_command(update_command, ['update', '101', '-b', 'HEAD~1'])
+        self.assertEqual(self.shelves(), [])
+
+    def test_out_of_date_files_name_no_shelve(self):
+        self.shelve_once()
+        self.commit_change_c()
+        self.p4.submit(102, {'a.txt': 'a3\n'})
+        self.update_fails(
+            message=r'Pass --no-shelve to update it without shelving')
+        self.update('--no-shelve')
+        self.assertEqual(self.p4.pending['101'][-1], '3. Change c')
+
+    def test_a_given_shelve_refused_out_of_date_names_no_option(self):
+        self.commit_change_c()
+        self.p4.submit(102, {'a.txt': 'a3\n'})
+        with captured_output(), self.assertRaises(CommandError) as raised, \
+                self.command_args(['update', 'feat', '--shelve']) as args:
+            update_command(args)
+        self.assertNotIn('--no-shelve', report(raised.exception))
 
 
 class TestUpdateOnAnOldSync(UpdateTestCase):

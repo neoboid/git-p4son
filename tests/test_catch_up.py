@@ -130,7 +130,7 @@ class TestCatchUp(CatchUpTestCase):
     def test_an_update_without_shelve_leaves_the_catch_up_for_the_next_shelve(self):
         self.sync_main({'m.txt': M.replace('8\n', 'eight\n')})
         self.add_o()
-        self.update()
+        self.update('--no-shelve')
         self.assertEqual(self.subjects(), ['Edit m top', 'Add n', 'Add o'])
         self.edit('p.txt', 'p1\n')
         self.commit('Add p')

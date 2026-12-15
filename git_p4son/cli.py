@@ -408,7 +408,7 @@ Examples:
         'the enumerated commit list and new ones are appended; entries '
         'outside the range are kept. The message above the list is kept '
         'unless -m or -F replaces it. By default also opens changed files '
-        'for edit.'
+        'for edit, and shelves the changelist again if it has a shelf.'
     )
     update_parser.set_defaults(
         func=update_command, needs_clean=_needs_clean_to_edit)
@@ -434,8 +434,9 @@ Examples:
                                help='Skip opening changed files for edit in Perforce')
     update_parser.add_argument(
         '--shelve',
-        action='store_true',
-        help='Re-shelve the changelist after updating'
+        action=argparse.BooleanOptionalAction,
+        help='Re-shelve the changelist after updating, or not. By default when the CL has a shelf, as its alias '
+             'records, unless --no-edit'
     )
     _add_ignore_out_of_date(update_parser)
     update_parser.add_argument(

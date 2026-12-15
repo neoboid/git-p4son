@@ -292,7 +292,7 @@ class TestNewReviewTool(NewTestCase):
     def test_update_without_shelve_runs_no_tool(self):
         self.new('--review-tool', 'my-tool')
         self.commit_change_c()
-        self.update()
+        self.update('--no-shelve')
         self.assertEqual(len(self.review_tool_runs('my-tool')), 1)
 
     def test_a_failed_first_run_stays_first_for_the_update_that_reruns_it(self):

@@ -470,7 +470,8 @@ and the log file, decide how it looks. The flow is job -> `log` call -> event in
   (`failure_report`: the job stack, the error and the notes, as advice), so `cli.main` reports only what fails before it
   starts (`reported`). `workspace()` is the `Workspace`, the directory and backend, the jobs run against, which
   `in_workspace` sets. `ask(question)` asks a `Question`: an answer given up front under its key (`given_answers`, which
-  `answer_given` checks), else the frontend's, else None, each recorded with its source.
+  `answer_given` checks), else its default under `taking_defaults`, else the frontend's, else None, each recorded with
+  its source; `asks_frontend` says whether the frontend is asked.
 
 - **`events.py`** - The event stream. `Tree` keeps the tree of `Node`s, one per job, and sends each `Event` (its kind,
   job, parent, depth, time and data) to every sink in order: `job_start` and `job_end`, `command` and `command_end`,

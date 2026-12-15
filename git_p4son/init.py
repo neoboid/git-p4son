@@ -140,26 +140,30 @@ def _configure_split_users(cwd: str) -> Result[None]:
 
 @job('Finding sync branch')
 def _configure_sync_branch(cwd: str, new_repo: bool) -> Result[None]:
-    """Record [sync] branch, unless set: HEAD's branch in a new repo, else main, else HEAD's, else one picked."""
+    """Record [sync] branch, unless set, the one _pick_sync_branch picks."""
     branch = get_sync_branch_setting(cwd)
     if branch is not None:
         return ok(branch)
-    head = get_current_branch(cwd)
-    # In an existing repo, HEAD may be on a feature branch, so main comes first there.
-    if new_repo and head is not None:
-        branch = head
-    elif branch_exists(DEFAULT_SYNC_BRANCH, cwd):
-        branch = DEFAULT_SYNC_BRANCH
-    else:
-        branch = head
-    if branch is None:
-        branches = list_branches(cwd)
-        branch = ask(Question('sync-branch', 'Select the branch sync commits onto:', tuple(branches),
-                              numbered=True)) if branches else None
+    branch = _pick_sync_branch(cwd, new_repo)
     if branch is None:
         return warn('No sync branch chosen. Set [sync] branch in .git-p4son/config.toml before syncing.')
     set_setting_in_place(cwd, 'sync', 'branch', branch)
     return ok(f'{branch}, saved as [sync] branch in .git-p4son/config.toml, where you can change it')
+
+
+def _pick_sync_branch(cwd: str, new_repo: bool) -> str | None:
+    """HEAD's branch in a new repo, else main, else HEAD's, else one picked; None if none is."""
+    head = get_current_branch(cwd)
+    # In an existing repo, HEAD may be on a feature branch, so main comes first there.
+    if new_repo and head is not None:
+        return head
+    if branch_exists(DEFAULT_SYNC_BRANCH, cwd):
+        return DEFAULT_SYNC_BRANCH
+    if head is not None:
+        return head
+    branches = list_branches(cwd)
+    return ask(Question('sync-branch', 'Select the branch sync commits onto:', tuple(branches),
+                        numbered=True)) if branches else None
 
 
 @job('Configuring Claude Code skill')

@@ -1,5 +1,6 @@
 """Tests for git_p4son.cli module."""
 
+import argparse
 import contextlib
 import io
 import json
@@ -35,6 +36,16 @@ class TestCreateParser(unittest.TestCase):
         self.assertEqual(args.command, 'sync')
         self.assertEqual(args.changelist, ['12345'])
         self.assertFalse(args.force)
+
+    def test_each_init_setting_s_help_gives_its_default(self):
+        init = next(action for action in self.parser._actions
+                    if isinstance(action, argparse._SubParsersAction)).choices['init']
+        settings = [action for action in init._actions
+                    if action.option_strings and action.dest not in ('help', 'interactive')]
+        self.assertEqual(len(settings), 7)
+        for action in settings:
+            with self.subTest(option=action.option_strings[0]):
+                self.assertIn('by default', action.help)
 
     def test_writable_command_without_action(self):
         args = self.parser.parse_args(['writable'])

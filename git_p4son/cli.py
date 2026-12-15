@@ -190,15 +190,38 @@ Examples:
         'init',
         help='Initialize a git repository inside a Perforce workspace',
         description='Set up a new git repository inside a Perforce workspace. '
-        'Checks that it runs in a Perforce workspace, asks for the depot root, '
-        'writable mode, split users and the Claude Code skill, then sets up '
-        '.gitignore, initializes git and creates a first commit.'
+        'Checks that it runs in a Perforce workspace, settles the depot root, '
+        'writable mode, split users, the Claude Code skill and jj, then sets up '
+        '.gitignore, initializes git and creates a first commit. Each option below '
+        'settles one of them; the others take their defaults, or --interactive asks them.'
     )
     init_parser.add_argument(
-        '--answer', action='append', metavar='KEY=VALUE',
-        help='Answer a question up front, instead of at the prompt, by its key: depot-root, writable-mode, '
-        'split-self, claude-skill, jj-colocate, jj-alias or sync-branch. Repeat for each. A value is an option, '
-        'its first letter, or its number for a numbered choice; an empty value takes the default.')
+        '-i', '--interactive', action='store_true',
+        help='Ask the questions no option answers, rather than take their defaults')
+    init_parser.add_argument(
+        '--depot-root', choices=('workspace', 'subdir'),
+        help='Sync the whole workspace, or only the subdirectory init runs in; by default the subdirectory, if init '
+        'runs in one. A depot root already set must match it')
+    init_parser.add_argument(
+        '--writable', action=argparse.BooleanOptionalAction,
+        help='Turn writable mode on or off: keep git-tracked files writable without p4 edit; by default as it is')
+    init_parser.add_argument(
+        '--split-self', action=argparse.BooleanOptionalAction,
+        help='Sync your own changelists one by one, as a split user, or not; by default as it is')
+    init_parser.add_argument(
+        '--claude-skill', action=argparse.BooleanOptionalAction,
+        help='Install or refresh the Claude Code skill, if Claude Code is found, or leave it as it is; by default '
+        'an installed skill is refreshed, and a missing one is not installed')
+    init_parser.add_argument(
+        '--jj', action=argparse.BooleanOptionalAction,
+        help='Colocate jj in the workspace, with jj 0.41 or newer, or not; by default not')
+    init_parser.add_argument(
+        '--jj-alias', action=argparse.BooleanOptionalAction,
+        help='Add the jj p4son alias to your jj config, or not; by default only when colocating jj')
+    init_parser.add_argument(
+        '--sync-branch', metavar='BRANCH',
+        help='Record this local branch as the one sync commits onto; by default a branch already set is kept, '
+        'else init picks main or the one HEAD is on')
     init_parser.set_defaults(
         func=init_command, needs_workspace=False, log_once_set_up=True)
 

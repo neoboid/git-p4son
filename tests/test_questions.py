@@ -6,7 +6,7 @@ from unittest import mock
 
 from git_p4son.common import CommandError
 from git_p4son.events import Event
-from git_p4son.jobs import answer_given, ask, given_answers, job, ok
+from git_p4son.jobs import answer_given, ask, given_answers, job, ok, run_job
 from git_p4son.log import log
 from git_p4son.questions import Question, yes_no
 from tests.helpers import add_sink, captured_output
@@ -95,6 +95,25 @@ class TestAsk(unittest.TestCase):
             record for record in records if record['kind'] == 'question')
         self.assertEqual((question['key'], question['options'], question['default']),
                          ('depot-root', ['entire workspace', 'current directory', 'quit'], 'entire workspace'))
+
+
+class TestTree(unittest.TestCase):
+    def test_a_tree_puts_the_question_under_its_step(self):
+        self.addCleanup(log.set_output, 'text')
+        log.set_output('tree')
+
+        def command():
+            asking(yes_no('keep', 'Keep it?', True, ('It is kept.',)))
+            return ok('Done')
+
+        def root():
+            run_job('Demo', command)
+            return ok('')
+        with mock.patch('builtins.input', return_value='n') as mock_input, captured_output() as out:
+            run_job('git p4son demo', root, root=True)
+        mock_input.assert_called_once_with('  Keep it? [Y]es / [n]o: ')
+        self.assertIn(
+            '\n  ### Asking\n\n  It is kept.\n  [ok] Asked\n', out.getvalue())
 
 
 if __name__ == '__main__':

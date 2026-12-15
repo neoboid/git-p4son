@@ -95,6 +95,18 @@ def resolve_review_tool(name: str | None, workspace_dir: str) -> str:
     return tool
 
 
+def review_tool_to_record(name: str | None, workspace_dir: str, can_record: bool, fix: str) -> str:
+    """The review tool of a new review, as resolve_review_tool picks it.
+
+    Raises CommandError for a tool that isn't configured or valid, and for one that is run when there is no alias to
+    record it in for later updates; fix says how to give it one."""
+    tool = resolve_review_tool(name, workspace_dir)
+    if runs_command(tool) and not can_record:
+        raise CommandError(
+            f'Review tool {tool} needs an alias to record the tool for later updates. {fix}')
+    return tool
+
+
 def shelf_delay(tool: str | None) -> int | None:
     """Seconds to sleep between the shelves of a per-commit run: Swarm's delay, none for a tool that is run."""
     return None if runs_command(tool) else SWARM_SHELF_DELAY

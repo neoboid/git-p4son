@@ -8,7 +8,9 @@ from git_p4son.changelist_store import (
     find_per_commit,
     delete_changelist_alias,
     find_record,
+    find_review,
     Record,
+    Review,
     save_changelist_alias,
     set_per_commit,
     set_review_tool,
@@ -34,6 +36,7 @@ from tests.helpers import (
     JjTestCase,
     P4RepoTestCase,
     recorded,
+    save_config,
     start_patch,
 )
 
@@ -605,6 +608,124 @@ class TestUpdateShelvesAShelvedCL(IncludedTestCase):
                 self.command_args(['update', 'feat', '--shelve']) as args:
             update_command(args)
         self.assertNotIn('--no-shelve', report(raised.exception))
+
+
+class TestUpdateReview(IncludedTestCase):
+    """update --review of CL 101, which new made without a review or a shelf."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_review_tool('my-tool')
+
+    def actions(self):
+        return [run['args'] for run in self.review_tool_runs('my-tool')]
+
+    def keywords(self):
+        return [line for line in self.p4.pending['101'] if line.startswith('#review')]
+
+    def test_swarm_gets_the_keyword_and_a_shelf(self):
+        self.commit_change_c()
+        self.update('--review')
+        self.assertEqual(self.p4.pending['101'][-2:], ['', '#review'])
+        self.assertEqual(len(self.shelves()), 1)
+        self.assertEqual(find_review('101', self.ws),
+                         Review('feat', 'swarm', False))
+
+    def test_a_keyword_the_description_has_is_kept_once(self):
+        self.p4.pending['101'] = FEATURE_DESCRIPTION + ['', '#review-12']
+        self.update('--review')
+        self.assertEqual(self.keywords(), ['#review-12'])
+
+    def test_a_tool_is_recorded_and_creates_the_review(self):
+        self.update('--review-tool', 'my-tool')
+        self.assertEqual(self.actions(), [['create', '101']])
+        self.assertEqual(self.keywords(), [])
+        self.commit_change_c()
+        self.update()
+        self.assertEqual(self.actions(), [
+                         ['create', '101'], ['update', '101']])
+
+    def test_the_default_tool(self):
+        save_config(self.ws, {'review-tool': {'default': 'my-tool'}})
+        self.update('--review')
+        self.assertEqual(self.actions(), [['create', '101']])
+
+    def test_per_commit_creates_the_review_on_the_first_step(self):
+        self.commit_change_c()
+        self.edit('a.txt', 'a3\n')
+        self.commit('Change a again')
+        self.update('--review-tool', 'my-tool')
+        self.assertEqual(len(self.shelves()), 2)
+        self.assertEqual(self.actions(), [
+                         ['create', '101'], ['update', '101']])
+
+    def test_a_tool_needs_an_alias(self):
+        delete_changelist_alias('feat', self.ws)
+        self.command_fails(update_command, ['update', '101', '-b', 'HEAD~1', '--review-tool', 'my-tool'],
+                           message='needs an alias')
+        self.assertEqual(self.shelves(), [])
+
+    def test_an_unknown_tool_is_refused(self):
+        self.update_fails('--review-tool', 'other',
+                          message='Unknown review tool "other"')
+        self.assertEqual(self.shelves(), [])
+
+    def test_a_review_already_is_shelved(self):
+        set_review_tool('feat', 'my-tool', self.ws)
+        self.commit_change_c()
+        self.update('--review')
+        self.assertEqual(self.actions(), [['update', '101']])
+
+    def test_another_tool_than_the_review_s_is_refused(self):
+        set_review_tool('feat', 'swarm', self.ws)
+        self.update_fails('--review-tool', 'my-tool',
+                          message='review-tool set')
+        self.assertEqual(self.shelves(), [])
+
+    def test_no_shelve_is_refused(self):
+        self.update_fails('--review', '--no-shelve', message='--no-shelve')
+
+    def test_a_swarm_review_by_its_keyword_is_shelved(self):
+        self.p4.pending['101'] = FEATURE_DESCRIPTION + ['', '#review-12']
+        save_config(self.ws, {'review-tool': {'default': 'my-tool'}})
+        self.commit_change_c()
+        self.update('--review')
+        self.assertEqual(self.actions(), [])
+        self.assertEqual(len(self.shelves()), 1)
+        self.assertEqual(self.keywords(), ['#review-12'])
+
+    def test_another_tool_than_a_swarm_review_by_its_keyword_is_refused(self):
+        self.p4.pending['101'] = FEATURE_DESCRIPTION + ['', '#review-12']
+        self.update_fails('--review-tool', 'my-tool',
+                          message='Swarm review already')
+        self.assertEqual(self.actions(), [])
+        self.assertIsNone(find_review('101', self.ws))
+
+    def test_per_commit_sets_the_review_up_once(self):
+        self.commit_change_c()
+        self.edit('a.txt', 'a3\n')
+        self.commit('Change a again')
+        out = self.update('--review')
+        self.assertEqual(out.count('# Choosing the review tool'), 1)
+        self.assertEqual(out.count('# Setting up the review'), 1)
+
+    def test_a_refused_update_leaves_the_cl_as_it_was(self):
+        self.commit_change_c()
+        self.p4.submit(102, {'a.txt': 'a3\n'})
+        for argv in (['--review'], ['--review-tool', 'my-tool']):
+            with self.subTest(argv=argv):
+                self.update_fails(*argv, message=OUT_OF_DATE)
+                self.assertEqual(self.keywords(), [])
+                self.assertIsNone(find_review('101', self.ws))
+
+    def test_a_dry_run_records_nothing(self):
+        self.assertIn('Would make CL 101 a review in my-tool',
+                      self.update('--review-tool', 'my-tool', '--dry-run'))
+        self.assertIn('Would make CL 101 a review in swarm',
+                      self.update('--review', '--dry-run'))
+        self.assertIsNone(find_review('101', self.ws))
+        self.assertEqual(self.keywords(), [])
+        self.assertEqual(self.actions(), [])
 
 
 class TestUpdateOnAnOldSync(UpdateTestCase):

@@ -433,6 +433,18 @@ Examples:
     update_parser.add_argument('--no-edit', action='store_true',
                                help='Skip opening changed files for edit in Perforce')
     update_parser.add_argument(
+        '--review',
+        action='store_true',
+        help='Make the changelist a review with the default review tool, review-tool.default or swarm, and shelve '
+             'it. For Swarm, adds the #review keyword. A changelist that is a review already is shelved'
+    )
+    update_parser.add_argument(
+        '--review-tool',
+        metavar='NAME',
+        help='The review tool to make the changelist a review in, instead of the default one: swarm, or a '
+             '[review-tool.NAME] in .git-p4son/config.toml. Implies --review'
+    )
+    update_parser.add_argument(
         '--shelve',
         action=argparse.BooleanOptionalAction,
         help='Re-shelve the changelist after updating, or not. By default when the CL has a shelf, as its alias '

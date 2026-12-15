@@ -3,7 +3,7 @@
 import argparse
 import os
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from . import jj
 from .backend import workspace_lock
@@ -16,11 +16,12 @@ from .depot import (
     get_depot_root,
     subdirectory_depot_root,
 )
-from .jobs import Job, Result, answer_given, ask, given_answers, job, ok, warn
-from .log import plural
+from .jobs import Job, Result, ask, asks_frontend, given_answers, job, ok, taking_defaults, warn
+from .log import log, plural
 from .words import command, naming
 from .perforce import find_client_spec
 from .questions import Question, yes_no
+from .render import JsonLinesRenderer
 from .report import Items
 from .skill import install_skill, is_claude_code_installed, is_skill_installed
 from .git import (
@@ -42,13 +43,14 @@ def _select_depot_root(client_name: str, cwd: str,
                        p4_workspace_root: str) -> str | None:
     """Ask for a depot root template to store until p4 accepts one, or None to abort.
 
-    Raises CommandError for a depot root given up front that p4 does not accept, as asking again would get the same."""
-    roots = {'entire workspace': WORKSPACE_DEPOT_ROOT}
+    Raises CommandError for a depot root given or defaulted that p4 does not accept, as taking it again would get the
+    same."""
+    roots = {'workspace': WORKSPACE_DEPOT_ROOT}
     cwd_root = subdirectory_depot_root(cwd, p4_workspace_root)
     if cwd_root:
-        roots['current directory'] = cwd_root
+        roots['subdir'] = cwd_root
     question = Question('depot-root', 'Select the depot path that git-p4son should sync:',
-                        (*roots, 'quit'), 'entire workspace',
+                        (*roots, 'quit'), 'subdir' if cwd_root else 'workspace',
                         tuple(f'{expand_depot_root(root, client_name)}/...' for root in roots.values()) + ('',))
     while True:
         choice = ask(question)
@@ -56,8 +58,8 @@ def _select_depot_root(client_name: str, cwd: str,
             return None
         if check_depot_root(roots[choice], client_name, cwd):
             return roots[choice]
-        if answer_given(question.key):
-            raise CommandError(f'The depot root given, {choice}, is not valid')
+        if not asks_frontend(question.key):
+            raise CommandError(f'The depot root {choice} is not valid')
 
 
 @job('Finding depot root')
@@ -68,11 +70,35 @@ def _find_depot_root(client_name: str, cwd: str) -> Result[str | None]:
     return ok('None configured')
 
 
+def _given_depot_root(given: str, cwd: str, p4_workspace_root: str) -> str:
+    """The depot root template --depot-root names.
+
+    Raises CommandError for subdir at the workspace root."""
+    if given == 'workspace':
+        return WORKSPACE_DEPOT_ROOT
+    root = subdirectory_depot_root(cwd, p4_workspace_root)
+    if root is None:
+        raise CommandError(
+            f'--depot-root {given}: init runs at the workspace root, which has no subdirectory to sync')
+    return root
+
+
 @job('Validating depot root')
-def _validate_depot_root(depot_root: str, client_name: str, cwd: str) -> Result[bool]:
-    if check_depot_root(depot_root, client_name, cwd):
-        return ok('Valid', True)
-    return ok('Not valid, choose another', False)
+def _validate_depot_root(depot_root: str, client_name: str, cwd: str,
+                         given: tuple[str, str] | None = None) -> Result[bool]:
+    """Whether p4 accepts the depot root set.
+
+    Raises CommandError when it does and the root given, as (option value, template), differs from it."""
+    if not check_depot_root(depot_root, client_name, cwd):
+        return ok('Not valid, choose another', False)
+    if given is not None and expand_depot_root(given[1], client_name) != expand_depot_root(depot_root, client_name):
+        error = CommandError(f'--depot-root {given[0]}: the depot root is already '
+                             f'{expand_depot_root(depot_root, client_name)}/..., not '
+                             f'{expand_depot_root(given[1], client_name)}/...')
+        error.add_note(
+            'To sync another part of the workspace, change [depot] root in .git-p4son/config.toml')
+        raise error
+    return ok('Valid', True)
 
 
 @job('Configuring depot root')
@@ -80,19 +106,19 @@ def _choose_depot_root(client_name: str, cwd: str, p4_workspace_root: str) -> Re
     depot_root = _select_depot_root(client_name, cwd, p4_workspace_root)
     if not depot_root:
         error = CommandError('No depot root selected, aborting')
-        if not answer_given('depot-root'):
-            error.add_note('Answer it up front with --answer depot-root=OPTION, OPTION being "entire workspace" or '
-                           '"current directory"')
+        error.add_note(
+            'Give it up front with --depot-root workspace or --depot-root subdir')
         raise error
     set_setting_in_place(cwd, 'depot', 'root', depot_root)
     return ok(f'{expand_depot_root(depot_root, client_name)}/...')
 
 
-def _configure_depot_root(client_name: str, cwd: str,
-                          p4_workspace_root: str) -> None:
+def _configure_depot_root(client_name: str, cwd: str, p4_workspace_root: str, given: str | None = None) -> None:
     """Configure depot root: validate existing or prompt for new; raise CommandError if none is chosen."""
+    wanted = None if given is None else (
+        given, _given_depot_root(given, cwd, p4_workspace_root))
     depot_root = _find_depot_root(client_name, cwd)
-    if depot_root and _validate_depot_root(depot_root, client_name, cwd):
+    if depot_root and _validate_depot_root(depot_root, client_name, cwd, wanted):
         return
     _choose_depot_root(client_name, cwd, p4_workspace_root)
 
@@ -139,12 +165,17 @@ def _configure_split_users(cwd: str) -> Result[None]:
 
 
 @job('Finding sync branch')
-def _configure_sync_branch(cwd: str, new_repo: bool) -> Result[None]:
-    """Record [sync] branch, unless set, the one _pick_sync_branch picks."""
-    branch = get_sync_branch_setting(cwd)
-    if branch is not None:
-        return ok(branch)
-    branch = _pick_sync_branch(cwd, new_repo)
+def _configure_sync_branch(cwd: str, new_repo: bool, given: str | None = None) -> Result[None]:
+    """Record [sync] branch: the one given, else unless set, the one _pick_sync_branch picks."""
+    branch: str | None = given
+    if given is not None:
+        if not branch_exists(given, cwd):
+            raise CommandError(
+                f'--sync-branch {given}: there is no local branch of that name')
+    elif (setting := get_sync_branch_setting(cwd)) is not None:
+        return ok(setting)
+    else:
+        branch = _pick_sync_branch(cwd, new_repo)
     if branch is None:
         return warn('No sync branch chosen. Set [sync] branch in .git-p4son/config.toml before syncing.')
     set_setting_in_place(cwd, 'sync', 'branch', branch)
@@ -167,11 +198,13 @@ def _pick_sync_branch(cwd: str, new_repo: bool) -> str | None:
 
 
 @job('Configuring Claude Code skill')
-def _configure_claude_skill() -> Result[None]:
-    """Offer to install or refresh the Claude Code skill, if Claude Code is present."""
+def _configure_claude_skill(given: bool | None = None) -> Result[None]:
+    """Offer to install or refresh the Claude Code skill, if Claude Code is present, unless given says not to."""
     if not is_claude_code_installed():
         return ok('Claude Code not found, skipping')
     if is_skill_installed():
+        if given is False:
+            return ok('Installed, not refreshed')
         install_skill()
         return ok('Installed (refreshed)')
     if _ask_yes_no(yes_no('claude-skill', 'Install the Claude Code skill?', False, (
@@ -185,7 +218,7 @@ def _configure_jj(cwd: str) -> bool:
     """Offer to colocate jj and to add the jj p4son alias, with a supported jj; returns whether to colocate."""
     colocate = _offer_jj(cwd)
     if colocate is not None:
-        _configure_jj_alias(cwd)
+        _configure_jj_alias(cwd, colocate)
     return bool(colocate)
 
 
@@ -203,11 +236,12 @@ def _offer_jj(cwd: str) -> Result[bool | None]:
 
 
 @job('Configuring the jj p4son alias')
-def _configure_jj_alias(cwd: str) -> Result[None]:
+def _configure_jj_alias(cwd: str, colocating: bool) -> Result[None]:
+    """Offer the jj p4son alias, by default when colocating jj in this run."""
     if jj.has_p4son_alias(cwd):
         return ok('jj p4son alias found')
     if _ask_yes_no(yes_no('jj-alias', 'Add the jj p4son alias to your jj config, to run git-p4son as jj p4son?',
-                          True)):
+                          colocating)):
         jj.add_p4son_alias(cwd)
         return ok('Added the jj p4son alias')
     return ok('jj p4son alias not added')
@@ -267,65 +301,61 @@ def _colocate(cwd: str) -> Result[None]:
 
 def init_command(args: argparse.Namespace) -> int:
     """Execute the init command."""
-    return InitJob(os.getcwd(), _answers(args.answer or []))()
-
-
-# The keys of init's questions, in the order it asks them, and those of its yes or no questions.
-_KEYS = ('depot-root', 'writable-mode', 'split-self',
-         'claude-skill', 'jj-colocate', 'jj-alias', 'sync-branch')
-_YES_NO_KEYS = frozenset(_KEYS) - {'depot-root', 'sync-branch'}
-
-
-def _answers(given: list[str]) -> dict[str, str]:
-    """The answers given as KEY=VALUE, by key.
-
-    Raises CommandError for one without a key, for a key init does not ask, and for a yes or no answer that is
-    neither, as the others' options depend on the workspace."""
-    answers = {}
-    for answer in given:
-        key, sep, value = answer.partition('=')
-        key = key.strip()
-        if not sep or not key:
-            raise CommandError(f'--answer takes KEY=VALUE, not {answer}')
-        if key not in _KEYS:
-            raise CommandError(f'--answer {key}: init asks no such question. Answer '
-                               f'{", ".join(_KEYS[:-1])} or {_KEYS[-1]}.')
-        if key in _YES_NO_KEYS and yes_no(key, '', False).match(value) is None:
-            raise CommandError(
-                f'{key}={value} is not an answer to a yes or no question. Answer one of: yes, no')
-        answers[key] = value
-    return answers
+    if isinstance(log.terminal, JsonLinesRenderer) and args.interactive:
+        raise CommandError(
+            '--interactive asks questions, which --output json cannot')
+    return InitJob.from_args(args)()
 
 
 @dataclass(frozen=True)
 class InitJob(Job[int]):
-    """The init command as a job of its options: set up git-p4son in the Perforce workspace at folder, asking what to
-    set up, unless answers, by question key, answer it."""
+    """The init command as a job of its options: set up git-p4son in the Perforce workspace at folder as the options
+    given say, taking the defaults of the rest, or asking them when interactive."""
     folder: str
-    answers: dict[str, str] = field(default_factory=dict)
+    depot_root: str | None = None
+    writable: bool | None = None
+    split_self: bool | None = None
+    claude_skill: bool | None = None
+    jj: bool | None = None
+    jj_alias: bool | None = None
+    sync_branch: str | None = None
+    interactive: bool = False
     title = 'Setting up git-p4son'
 
+    @classmethod
+    def from_args(cls, args: argparse.Namespace) -> 'InitJob':
+        return cls(os.getcwd(), args.depot_root, args.writable, args.split_self, args.claude_skill, args.jj,
+                   args.jj_alias, args.sync_branch, args.interactive)
+
+    def answers(self) -> dict[str, str]:
+        """The answers the options give init's questions, by question key."""
+        given = {'depot-root': self.depot_root, 'writable-mode': self.writable, 'split-self': self.split_self,
+                 'claude-skill': self.claude_skill, 'jj-colocate': self.jj, 'jj-alias': self.jj_alias}
+        return {key: value if isinstance(value, str) else 'yes' if value else 'no'
+                for key, value in given.items() if value is not None}
+
     def run(self) -> Result[int]:
-        with workspace_lock(self.folder), given_answers(self.answers), \
+        with workspace_lock(self.folder), given_answers(self.answers()), taking_defaults(not self.interactive), \
                 naming('jj' if jj.is_workspace(self.folder) else 'git'):
-            steps = _init_workspace(self.folder)
+            steps = _init_workspace(self)
         return ok('Set up', 0, report=[Items('Next steps', steps)] if steps else [])
 
 
-def _init_workspace(cwd: str) -> list[str]:
-    """Set up git-p4son in the Perforce workspace at cwd; the next steps for the user to take."""
+def _init_workspace(options: InitJob) -> list[str]:
+    """Set up git-p4son in the Perforce workspace at the options' folder; the next steps for the user to take."""
+    cwd = options.folder
     spec = find_client_spec(cwd)
-    _configure_depot_root(spec.name, cwd, spec.root)
+    _configure_depot_root(spec.name, cwd, spec.root, options.depot_root)
     writable, writable_changed = _configure_writable_mode(cwd)
     _configure_split_users(cwd)
-    _configure_claude_skill()
+    _configure_claude_skill(options.claude_skill)
     colocate = _configure_jj(cwd)
     _check_gitignore(cwd)
     _check_git_repo(cwd)
     created = _make_initial_commit(cwd)
 
     # After the first commit, so HEAD is on a branch.
-    _configure_sync_branch(cwd, created)
+    _configure_sync_branch(cwd, created, options.sync_branch)
 
     # A new repo's files are untracked until the user's first commit, and jj would snapshot them all.
     if colocate and not created:

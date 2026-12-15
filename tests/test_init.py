@@ -20,10 +20,13 @@ from git_p4son.init import (
     _configure_writable_mode,
     _next_steps,
     init_command,
+    InitJob,
     _setup_gitignore,
 )
+from git_p4son.cli import create_parser
 from git_p4son.perforce import P4ClientSpec
-from git_p4son.jobs import given_answers, ok, run_job
+from git_p4son.render import JsonLinesRenderer
+from git_p4son.jobs import given_answers, ok, run_job, taking_defaults
 from git_p4son.questions import yes_no
 from git_p4son.sync_split_users import get_split_users, set_split_users
 from git_p4son.writable import is_writable_mode, set_writable_mode
@@ -70,8 +73,8 @@ class TestSelectDepotRoot(unittest.TestCase):
         self.assertIsNone(result)
 
     @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
-    @mock.patch('builtins.input', return_value='')
-    def test_entire_workspace_stores_template(self, _input, mock_validate):
+    @mock.patch('builtins.input', return_value='w')
+    def test_workspace_stores_template(self, _input, mock_validate):
         from git_p4son.init import _select_depot_root
         result = _select_depot_root('my-ws', '/ws/sub', '/ws')
         # The stored root keeps the placeholder; validation uses the resolved path.
@@ -79,8 +82,8 @@ class TestSelectDepotRoot(unittest.TestCase):
         mock_validate.assert_called_once_with('//my-ws', '/ws/sub')
 
     @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
-    @mock.patch('builtins.input', return_value='c')
-    def test_current_directory_stores_template(self, _input, mock_validate):
+    @mock.patch('builtins.input', return_value='s')
+    def test_subdir_stores_template(self, _input, mock_validate):
         from git_p4son.init import _select_depot_root
         result = _select_depot_root('my-ws', '/ws/Engine/Source', '/ws')
         self.assertEqual(result, '//$(workspace)/Engine/Source')
@@ -88,60 +91,93 @@ class TestSelectDepotRoot(unittest.TestCase):
             '//my-ws/Engine/Source', '/ws/Engine/Source')
 
 
-class TestAnswersGiven(unittest.TestCase):
-    """init's questions answered up front, as --answer KEY=VALUE gives them, instead of at the prompt."""
+class TestOptions(unittest.TestCase):
+    """init's options, which answer its questions up front instead of at the prompt."""
+
+    def job(self, *argv):
+        with mock.patch('os.getcwd', return_value='/ws'):
+            return InitJob.from_args(create_parser().parse_args(['init', *argv]))
+
+    def test_each_option_answers_its_question(self):
+        job = self.job('--depot-root', 'subdir', '--writable', '--no-split-self', '--claude-skill', '--no-jj',
+                       '--jj-alias', '--sync-branch', 'trunk')
+        self.assertEqual(job.answers(), {'depot-root': 'subdir', 'writable-mode': 'yes', 'split-self': 'no',
+                                         'claude-skill': 'yes', 'jj-colocate': 'no', 'jj-alias': 'yes'})
+        self.assertEqual((job.folder, job.sync_branch,
+                         job.interactive), ('/ws', 'trunk', False))
+
+    def test_a_question_without_its_option_takes_its_default(self):
+        job = self.job()
+        self.assertEqual((job.answers(), job.sync_branch,
+                         job.interactive), ({}, None, False))
+
+    def test_interactive_asks_what_no_option_answers(self):
+        self.assertTrue(self.job('-i').interactive)
+        self.assertTrue(self.job('--interactive').interactive)
+
+    @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
+    def test_the_depot_root_defaults_to_the_subdirectory_init_runs_in(self, _exists):
+        from git_p4son.init import _select_depot_root
+        with captured_output(), taking_defaults():
+            self.assertEqual(_select_depot_root(
+                'my-ws', '/ws/Engine', '/ws'), '//$(workspace)/Engine')
+            self.assertEqual(_select_depot_root(
+                'my-ws', '/ws', '/ws'), '//$(workspace)')
+
+    @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
+    @mock.patch('builtins.input', return_value='')
+    def test_the_depot_root_menu_defaults_to_the_subdirectory_too(self, _input, _exists):
+        from git_p4son.init import _select_depot_root
+        with captured_output():
+            self.assertEqual(_select_depot_root(
+                'my-ws', '/ws/Engine', '/ws'), '//$(workspace)/Engine')
 
     @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
     @mock.patch('builtins.input')
     def test_a_depot_root_given_is_not_asked(self, mock_input, _exists):
         from git_p4son.init import _select_depot_root
-        with given_answers({'depot-root': 'current directory'}), captured_output():
+        with given_answers({'depot-root': 'subdir'}), captured_output():
             self.assertEqual(_select_depot_root(
                 'my-ws', '/ws/Engine', '/ws'), '//$(workspace)/Engine')
         mock_input.assert_not_called()
+
+    @mock.patch('git_p4son.init.get_depot_root')
+    def test_subdir_at_the_workspace_root_is_refused(self, mock_get):
+        with captured_output(), self.assertRaisesRegex(
+                CommandError, '^--depot-root subdir: init runs at the workspace root, which has no subdirectory to sync$'):
+            _configure_depot_root('my-ws', '/ws', '/ws', 'subdir')
+        mock_get.assert_not_called()
+
+    @mock.patch('git_p4son.init.log.terminal', new_callable=JsonLinesRenderer)
+    @mock.patch('git_p4son.init.InitJob')
+    def test_interactive_is_refused_with_json_output(self, mock_job, _terminal):
+        with self.assertRaisesRegex(CommandError, '^--interactive asks questions, which --output json cannot$'):
+            init_command(create_parser().parse_args(['init', '-i']))
+        mock_job.assert_not_called()
 
     @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=False)
     @mock.patch('builtins.input')
     def test_a_depot_root_given_that_p4_refuses_is_not_asked_again(self, mock_input, _exists):
         from git_p4son.init import _select_depot_root
-        with given_answers({'depot-root': 'e'}), captured_output(), \
-                self.assertRaisesRegex(CommandError, 'The depot root given, entire workspace, is not valid'):
+        with given_answers({'depot-root': 'workspace'}), captured_output(), \
+                self.assertRaisesRegex(CommandError, 'The depot root workspace is not valid'):
             _select_depot_root('my-ws', '/ws', '/ws')
         mock_input.assert_not_called()
 
-    @mock.patch('os.getcwd', return_value='/ws')
-    def test_an_answer_without_a_key_is_refused(self, _cwd):
-        args = mock.Mock(spec=['answer'], answer=['writable-mode=yes', 'yes'])
-        with self.assertRaisesRegex(CommandError, '--answer takes KEY=VALUE, not yes'):
-            init_command(args)
+    @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=False)
+    def test_a_default_depot_root_that_p4_refuses_is_not_taken_again(self, _exists):
+        from git_p4son.init import _select_depot_root
+        with captured_output(), taking_defaults(), \
+                self.assertRaisesRegex(CommandError, 'The depot root subdir is not valid'):
+            _select_depot_root('my-ws', '/ws/Engine', '/ws')
 
-    @mock.patch('git_p4son.init.InitJob')
-    @mock.patch('os.getcwd', return_value='/ws')
-    def test_a_key_init_does_not_ask_is_refused_before_it_starts(self, _cwd, mock_job):
-        args = mock.Mock(spec=['answer'], answer=['writeable-mode=yes'])
-        with self.assertRaisesRegex(CommandError, r'^--answer writeable-mode: init asks no such question\. Answer '
-                                    r'depot-root, writable-mode, split-self, claude-skill, jj-colocate, jj-alias '
-                                    r'or sync-branch\.$'):
-            init_command(args)
-        mock_job.assert_not_called()
-
-    @mock.patch('git_p4son.init.InitJob')
-    @mock.patch('os.getcwd', return_value='/ws')
-    def test_a_yes_or_no_answer_that_is_neither_is_refused_before_it_starts(self, _cwd, mock_job):
-        args = mock.Mock(spec=['answer'], answer=[
-                         'depot-root=e', 'split-self=maybe'])
-        with self.assertRaisesRegex(CommandError, r'^split-self=maybe is not an answer to a yes or no question\. '
-                                    r'Answer one of: yes, no$'):
-            init_command(args)
-        mock_job.assert_not_called()
-
-    @mock.patch('git_p4son.init.InitJob')
-    @mock.patch('os.getcwd', return_value='/ws')
-    def test_answers_go_to_the_job_by_key(self, _cwd, mock_job):
-        init_command(mock.Mock(spec=['answer'], answer=[
-                     'writable-mode=yes', 'depot-root=']))
-        mock_job.assert_called_once_with(
-            '/ws', {'writable-mode': 'yes', 'depot-root': ''})
+    @mock.patch('git_p4son.init._select_depot_root', return_value=None)
+    @mock.patch('git_p4son.init.get_depot_root', return_value=None)
+    def test_no_depot_root_names_the_option_that_gives_it(self, _get, _select):
+        with captured_output(), self.assertRaises(CommandError) as raised:
+            _configure_depot_root('client', '/ws', '/ws')
+        self.assertIn('--depot-root workspace',
+                      ' '.join(raised.exception.__notes__))
 
 
 class TestConfigureDepotRoot(unittest.TestCase):
@@ -175,6 +211,34 @@ class TestConfigureDepotRoot(unittest.TestCase):
     def test_no_existing_root_user_aborts(self, mock_save, mock_get, mock_select):
         with self.assertRaisesRegex(CommandError, 'No depot root selected'):
             _configure_depot_root('client', '/ws', '/ws')
+        mock_save.assert_not_called()
+
+    @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
+    @mock.patch('git_p4son.init.get_depot_root', return_value='//$(workspace)')
+    @mock.patch('git_p4son.init.set_setting_in_place')
+    def test_a_depot_root_given_that_differs_from_the_one_set_is_refused(self, mock_save, _get, _exists):
+        with captured_output(), self.assertRaisesRegex(
+                CommandError, r'^--depot-root subdir: the depot root is already //my-ws/\.\.\., not //my-ws/Engine/\.\.\.$'
+        ) as raised:
+            _configure_depot_root('my-ws', '/ws/Engine', '/ws', 'subdir')
+        self.assertIn('[depot] root', ' '.join(raised.exception.__notes__))
+        mock_save.assert_not_called()
+
+    @mock.patch('git_p4son.depot.p4_depot_root_exists', side_effect=lambda root, cwd: root == '//my-ws')
+    @mock.patch('git_p4son.init.get_depot_root', return_value='//$(workspace)/Old')
+    @mock.patch('git_p4son.init.set_setting_in_place')
+    def test_a_depot_root_given_replaces_one_set_that_p4_refuses(self, mock_save, _get, _exists):
+        with captured_output(), given_answers({'depot-root': 'workspace'}), taking_defaults():
+            _configure_depot_root('my-ws', '/ws', '/ws', 'workspace')
+        mock_save.assert_called_once_with(
+            '/ws', 'depot', 'root', '//$(workspace)')
+
+    @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
+    @mock.patch('git_p4son.init.get_depot_root', return_value='//my-ws/Engine')
+    @mock.patch('git_p4son.init.set_setting_in_place')
+    def test_a_depot_root_given_that_matches_the_one_set_is_kept(self, mock_save, _get, _exists):
+        with captured_output():
+            _configure_depot_root('my-ws', '/ws/Engine', '/ws', 'subdir')
         mock_save.assert_not_called()
 
     @mock.patch('git_p4son.depot.p4_depot_root_exists', return_value=True)
@@ -307,9 +371,9 @@ class TestConfigureSyncBranch(GitRepoTestCase):
         super().build_workspace()
         self.commit('base')
 
-    def configure(self, answers=(), new_repo=False):
+    def configure(self, answers=(), new_repo=False, given=None):
         with mock.patch('builtins.input', side_effect=list(answers) or EOFError), captured_output() as out:
-            _configure_sync_branch(self.ws, new_repo)
+            _configure_sync_branch(self.ws, new_repo, given)
         return out.getvalue()
 
     def test_a_new_repo_records_the_branch_head_is_on(self):
@@ -354,6 +418,24 @@ class TestConfigureSyncBranch(GitRepoTestCase):
         out = self.configure(['5', '2'])
         self.assertEqual(get_sync_branch_setting(self.ws), 'trunk')
         self.assertIn('  [1] p4\n  [2] trunk\n', out)
+
+    def test_a_branch_given_is_recorded_in_place_of_main(self):
+        self.git('branch', 'trunk')
+        self.configure(given='trunk')
+        self.assertEqual(get_sync_branch_setting(self.ws), 'trunk')
+
+    def test_a_branch_given_replaces_the_one_set(self):
+        self.write_config('[sync]\nbranch = "p4"\n')
+        self.git('branch', 'trunk')
+        self.configure(given='trunk')
+        self.assertEqual(get_sync_branch_setting(self.ws), 'trunk')
+
+    def test_a_branch_given_must_be_a_local_branch_by_name(self):
+        for given in ('nope', '1'):
+            with self.subTest(given=given), self.assertRaisesRegex(
+                    CommandError, f'^--sync-branch {given}: there is no local branch of that name$'):
+                self.configure(given=given)
+        self.assertIsNone(get_sync_branch_setting(self.ws))
 
     def test_no_answer_leaves_it_unset(self):
         self.git('branch', 'p4')
@@ -404,6 +486,16 @@ class TestConfigureClaudeSkill(unittest.TestCase):
         mock_input.assert_not_called()
         with open(self.stub) as f:
             self.assertNotEqual(f.read(), 'old')
+
+    @mock.patch('builtins.input')
+    def test_no_claude_skill_leaves_an_installed_skill_as_it_is(self, mock_input):
+        os.makedirs(os.path.dirname(self.stub))
+        with open(self.stub, 'w') as f:
+            f.write('old')
+        _configure_claude_skill(False)
+        mock_input.assert_not_called()
+        with open(self.stub) as f:
+            self.assertEqual(f.read(), 'old')
 
 
 class TestConfigureJjWithoutJj(WorkspaceTestCase):
@@ -491,6 +583,14 @@ class TestConfigureJj(GitRepoTestCase):
         self.assertFalse(colocate)
         self.assertEqual(len(questions), 1)
         self.assertIn('jj p4son', questions[0])
+        self.assertFalse(jj.has_p4son_alias(self.ws))
+
+    def test_a_jj_workspace_defaults_to_no_alias(self):
+        run_jj(self.ws, 'git', 'init', '--colocate')
+        colocate, questions = self.configure('')
+        self.assertIn('[N]o', questions[0])
+        with captured_output(), taking_defaults():
+            _configure_jj(self.ws)
         self.assertFalse(jj.has_p4son_alias(self.ws))
 
     def test_rerunning_asks_nothing_once_done(self):
@@ -602,10 +702,10 @@ class TestInitCommand(unittest.TestCase):
         # Some tests mock os.path.exists, which Path.exists calls from Python 3.14 on.
         start_patch(self, 'git_p4son.jj.is_workspace', return_value=False)
 
-    def _make_args(self):
-        return mock.Mock(spec=['command', 'verbose', 'answer'], answer=None)
+    def _make_args(self, *argv):
+        return create_parser().parse_args(['init', *argv])
 
-    def _next_steps(self, has_commits):
+    def _next_steps(self, has_commits, *argv):
         with mock.patch('git_p4son.init._setup_gitignore',
                         return_value='created'), \
                 mock.patch('git_p4son.init.has_commits',
@@ -619,7 +719,7 @@ class TestInitCommand(unittest.TestCase):
                 mock.patch('os.path.exists', return_value=True), \
                 mock.patch('os.getcwd', return_value='/ws'), \
                 captured_output() as out:
-            self.assertEqual(init_command(self._make_args()), 0)
+            self.assertEqual(init_command(self._make_args(*argv)), 0)
         steps = out.getvalue().partition('Next steps:\n')[2].splitlines()
         return [step.strip() for step in steps if step.startswith('  ')]
 
@@ -629,11 +729,19 @@ class TestInitCommand(unittest.TestCase):
 
     def test_configures_the_sync_branch(self):
         self._next_steps(has_commits=False)
-        self.mock_sync_branch.assert_called_once_with('/ws', True)
+        self.mock_sync_branch.assert_called_once_with('/ws', True, None)
+
+    def test_configures_the_sync_branch_given(self):
+        self._next_steps(False, '--sync-branch', 'trunk')
+        self.mock_sync_branch.assert_called_once_with('/ws', True, 'trunk')
 
     def test_configures_claude_skill(self):
         self._next_steps(has_commits=False)
-        self.mock_claude_skill.assert_called_once_with()
+        self.mock_claude_skill.assert_called_once_with(None)
+
+    def test_passes_no_claude_skill_on(self):
+        self._next_steps(False, '--no-claude-skill')
+        self.mock_claude_skill.assert_called_once_with(False)
 
     def test_configures_jj_without_colocating(self):
         self._next_steps(has_commits=False)

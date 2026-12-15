@@ -175,8 +175,10 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
 - **`init.py`** - The `init` command, `InitJob`: checks it runs in a Perforce workspace, then asks for the depot root,
   writable mode, split users, the Claude Code skill and, with jj 0.41 or newer, colocating jj and the `jj p4son` alias,
   each a `Question` with a key (`depot-root`, `writable-mode`, `split-self`, `claude-skill`, `jj-colocate`, `jj-alias`,
-  `sync-branch`) that `--answer KEY=VALUE` answers up front through `jobs.given_answers`. An unanswered question, as
-  in JSON output, keeps the setting or skips the offer; the depot root stops with a note naming its `--answer`. It sets
+  `sync-branch`) that one of its options (`--depot-root`, `--writable`, ...) answers up front through
+  `jobs.given_answers`. The others take their defaults (`jobs.taking_defaults`), the depot root's the subdirectory
+  `init` runs in, if any, unless `--interactive` asks them; a given `--sync-branch` replaces the one set, and a
+  `--depot-root` must match the one set. It sets
   up `.gitignore` (from `.p4ignore` if present), creates the git repo with a first commit, records `[sync] branch` (in a
   new repo the branch `HEAD` is on; in an existing one `main` first, then `HEAD`'s branch, then a menu), runs `jj git
   init --colocate` last if asked to in an existing repo (a new one lists it as a next step, after the user's first

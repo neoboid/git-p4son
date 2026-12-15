@@ -42,9 +42,6 @@ SEED_USER = 'seeder'
 UPSTREAM_USER = 'upstream'
 COLLEAGUE_USER = 'colleague'
 USER = 'dev'
-# The keys of init's questions, each answered up front with --answer.
-INIT_QUESTIONS = ('depot-root', 'writable-mode', 'split-self',
-                  'claude-skill', 'jj-colocate', 'jj-alias', 'sync-branch')
 # The folders under the workspace that hold git's, jj's and git-p4son's own files, not the workspace's.
 _TOOL_FOLDERS = ('.git', '.jj', '.git-p4son')
 _SYNC_SUBJECT = re.compile(r'^git-p4son: p4 sync //\S+@(\d+)$')
@@ -708,21 +705,20 @@ class Workspace:
             shim.write_text(f'#!{sys.executable}\n{script}', encoding='utf-8')
             shim.chmod(0o755)
 
-    def init(self, **answers: str) -> Run:
-        """Run git p4son init, answering the INIT_QUESTIONS named, with _ for -, and the default for the rest, with the
-        events of the log file it wrote; fails on a rule of the job tree it broke."""
-        given = {key.replace('_', '-'): answer for key,
-                 answer in answers.items()}
-        unknown = set(given) - set(INIT_QUESTIONS)
-        assert not unknown, f'init asks no {unknown}'
-        return self._logged('git', 'init', *[f'--answer={key}={given.get(key, "")}' for key in INIT_QUESTIONS])
+    def init(self, *options: str) -> Run:
+        """Run git p4son init with options, with the events of the log file it wrote; fails on a rule of the job tree
+        it broke."""
+        return self._logged('git', 'init', *options)
 
     def start_at(self, change: int) -> None:
         """Set the workspace up at change as the README does: sync it, init, the commands init lists, sync change."""
         self.p4('sync', f'//...@{change}')
-        self.run_next_steps(
-            self.init(jj_colocate='yes' if self.backend == 'jj' else ''))
+        self.run_next_steps(self.init(*self.jj_options()))
         self.p4son('sync', str(change))
+
+    def jj_options(self) -> tuple[str, ...]:
+        """The init option that colocates jj on the jj backend."""
+        return ('--jj',) if self.backend == 'jj' else ()
 
     def run_next_steps(self, init: Run) -> None:
         """Run the git and jj commands init listed under Next steps, as the user would, leaving out git-p4son's."""

@@ -217,26 +217,33 @@ Set up git-p4son in a Perforce workspace, from anywhere inside it:
 git p4son init
 ```
 
-`init` checks that it runs in a Perforce workspace, then asks:
+`init` checks that it runs in a Perforce workspace, then settles each of the following from its option, else takes
+its default, and shows the default it took. With `-i`/`--interactive` it asks the ones no option settles instead:
 
-- **Depot root:** which part of the workspace git-p4son syncs, the whole workspace or the subtree the git root is in.
+- **Depot root** (`--depot-root workspace|subdir`): which part of the workspace git-p4son syncs, the whole workspace or
+  the subtree the git root is in. By default the subtree when `init` runs in a subdirectory, else the whole workspace.
+  A depot root already set that p4 accepts is kept, and a `--depot-root` that differs from it stops `init`: change
+  `[depot] root` by hand to sync another part. One p4 no longer accepts is replaced.
   It's saved as `[depot] root` in `.git-p4son/config.toml`, with a `$(workspace)` placeholder for the workspace name,
   e.g. `//$(workspace)/Engine`, so renaming the workspace doesn't break it. A concrete name works too.
-- **Writable mode:** whether to turn on [writable mode](#writable-command), defaulting to the current setting. It only
-  saves the answer; run `git p4son writable apply` once your files are committed.
-- **Split users:** whether to sync your own changelists one by one, as a [split user](#split-users), defaulting to the
-  current setting. Yes adds a `$(user)` entry and no removes it; other split users are left alone.
-- **Claude Code skill:** if Claude Code is installed, whether to install the [skill](#claude-code-skill). An installed
-  skill is refreshed without asking.
-- **jj:** with jj 0.41 or newer, whether to colocate jj and add the `jj p4son` alias, as described below.
+- **Writable mode** (`--writable`/`--no-writable`): whether to turn on [writable mode](#writable-command), by default
+  the current setting. It only saves the setting; run `git p4son writable apply` once your files are committed.
+- **Split users** (`--split-self`/`--no-split-self`): whether to sync your own changelists one by one, as a
+  [split user](#split-users), by default the current setting. On adds a `$(user)` entry and off removes it; other
+  split users are left alone.
+- **Claude Code skill** (`--claude-skill`/`--no-claude-skill`): if Claude Code is installed, whether to install the
+  [skill](#claude-code-skill), by default not. An installed skill is refreshed, unless `--no-claude-skill`.
+- **jj** (`--jj`/`--no-jj`, `--jj-alias`/`--no-jj-alias`): with jj 0.41 or newer, whether to colocate jj and add the
+  `jj p4son` alias, as described below.
 
 Then it sets up the repository:
 
 - **`.gitignore`:** kept if it exists, else copied from `.p4ignore`, else created empty.
 - **git:** `git init`, and a first commit holding only `.gitignore`.
-- **Sync branch:** recorded as `[sync] branch`. In a repository it creates, that's the branch `HEAD` is on. In an
-  existing one, it's `main` if there is one, else the branch `HEAD` is on, else one you pick from the local branches.
-  A branch already set is kept.
+- **Sync branch** (`--sync-branch BRANCH`): recorded as `[sync] branch`. A local branch given with the option is
+  recorded, in place of any already set. Otherwise a branch already set is kept; in a repository `init` creates, it's
+  the branch `HEAD` is on, and in an existing one `main` if there is one, else the branch `HEAD` is on, else one you
+  pick from the local branches with `--interactive`, or none, with a warning, without.
 
 It ends by listing the next steps. Nothing in `.git-p4son/` belongs in git: the folder has its own `.gitignore` that
 ignores everything in it.
@@ -249,20 +256,16 @@ For [jj](#jujutsu-jj), `init` offers:
   repository it creates, it lists the same commands as next steps after your initial commit instead, since jj would
   otherwise snapshot every file before you have reviewed `.gitignore`.
 - **The [`jj p4son` alias](#the-jj-p4son-alias)**, when the workspace has a `.jj` folder, or is to get one, and
-  jj's config has no `aliases.p4son`: default yes. It adds the alias to jj's user config.
+  jj's config has no `aliases.p4son`: default yes when `init` colocates jj in the same run, else no. It adds the
+  alias to jj's user config.
 
-Running `init` again asks neither once they are done.
+Running `init` again offers neither once they are done.
 
-To answer a question up front, as a script or an agent does, pass `--answer KEY=VALUE`, once per question. The keys
-are `depot-root`, `writable-mode`, `split-self`, `claude-skill`, `jj-colocate`, `jj-alias` and `sync-branch`. A
-value is one of the options, its first letter, or its number for the sync branch; an empty value takes the default.
-`init` shows each given answer with `(given)`. Before it starts, it refuses a key it doesn't ask and a yes or no
-answer that is neither; a depot root or sync branch that isn't an option, it refuses at its question. With `--output
-json`, a question not answered up front goes unanswered: a yes/no question keeps the current setting or skips the
-offer, the sync branch is left unset with a warning, and the depot root stops `init`, naming the `--answer` to pass:
+Each option shows as `(given)` and each default as `(default)`. A depot root that p4 refuses stops `init`, as does
+`--depot-root subdir` at the workspace root, and a `--sync-branch` that isn't a local branch stops it at that step:
 
 ```sh
-git p4son init --answer depot-root=e --answer writable-mode=y --answer split-self=n
+git p4son init --writable --split-self --jj
 ```
 
 ### Sync Command
@@ -1226,9 +1229,10 @@ data), a command and its exit code, a status line, a list (`item`) and so on, ea
 `parent` and its `depth`. A failure is the `failure` of the last `job_end`, the command's own, with its job stack, error
 and advice. What a command printed stays out of it, unless the terminal shows it too, as a hook's output or a review
 tool's, as `output` events; a review tool gets no input. JSON output asks no questions: a question is an event, with its
-`key`, `options` and `default`, and is answered up front, as `init`'s are with [`--answer`](#init-command). A command's
-result, such as `list-changes`' list or `alias show`'s changelist, is a `result` event, its `lines` as `--porcelain`
-prints them, so every line is a JSON object.
+`key`, `options` and `default`, and is answered up front, as `init`'s are with [its options](#init-command), else
+takes its default; `init` refuses `--interactive` with it. A command's result, such as `list-changes`' list or
+`alias show`'s changelist, is a `result` event, its `lines` as `--porcelain` prints them, so every line is a JSON
+object.
 
 Output sent to a pipe or a file, as a script or an agent reads it, is written in UTF-8, whatever the platform's
 encoding, such as cp1252 on Windows, unless `PYTHONIOENCODING` names another. On a terminal, or in that encoding, a

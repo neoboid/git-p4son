@@ -256,6 +256,14 @@ def jj_tracked(workspace_dir: str) -> list[str]:
 def init_git_repo(path: str) -> None:
     """Make path a git repository on branch main, with a committer configured and no automatic maintenance."""
     # No background maintenance after commits: it races with copying a built workspace.
+    # PROTOTYPE: one git init, the settings appended to .git/config.
+    if os.environ.get('PROTO_FIX_INIT'):
+        subprocess.run(['git', 'init', '-q', '-b', 'main'],
+                       cwd=path, capture_output=True, check=True)
+        with open(os.path.join(path, '.git', 'config'), 'a', encoding='utf-8') as f:
+            f.write('[user]\n\temail = test@example.com\n\tname = Test\n'
+                    '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n')
+        return
     for args in (['init', '-q', '-b', 'main'],
                  ['config', 'user.email', 'test@example.com'],
                  ['config', 'user.name', 'Test'],

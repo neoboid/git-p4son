@@ -231,13 +231,42 @@ class TestPowerShellHook(HookTestCase):
         self.assertEqual(self.complete('jj p4son sy', sourced=2), [
                          'sync', 'sync-split-users'])
 
+    def complete_many(self, lines):
+        # PROTOTYPE: every line completed in one pwsh, the matches of each ended by a ---- line.
+        hook = os.path.join(COMPLETIONS, 'git-p4son-jj.ps1')
+        script = os.path.join(self.ws, 'complete.ps1')
+        body = [self.SETUPS['dynamic'], f". '{hook}'",
+                '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)']
+        for line in lines:
+            body += [f"$line = '{line}'",
+                     '$found = (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches',
+                     '$found | ForEach-Object { $_.CompletionText }', "'----'"]
+        with open(script, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(body))
+        out = self.run_shell(
+            ['pwsh', '-NoProfile', '-NonInteractive', '-File', script])
+        groups, current = [], []
+        for item in out:
+            if item == '----':
+                groups.append(current)
+                current = []
+            else:
+                current.append(item)
+        return groups
+
     def test_completes_after_any_jj_alias_that_runs_git_p4son(self):
         self.jj_aliases(**RENAMED)
-        for alias in RUN_GIT_P4SON:
-            self.assertEqual(self.complete(f'jj {alias} sy'),
-                             ['sync', 'sync-split-users'])
-        for word in ('gs', 'l', 'log'):
-            self.complete(f'jj {word} sy')
+        if os.environ.get('PROTO_FIX_PWSH'):
+            found = self.complete_many([f'jj {alias} sy' for alias in RUN_GIT_P4SON]
+                                       + [f'jj {word} sy' for word in ('gs', 'l', 'log')])
+            for matches in found[:len(RUN_GIT_P4SON)]:
+                self.assertEqual(matches, ['sync', 'sync-split-users'])
+        else:
+            for alias in RUN_GIT_P4SON:
+                self.assertEqual(self.complete(f'jj {alias} sy'),
+                                 ['sync', 'sync-split-users'])
+            for word in ('gs', 'l', 'log'):
+                self.complete(f'jj {word} sy')
         self.assertEqual(self.asked(), ['complete -- sy'] * len(RUN_GIT_P4SON))
 
     # A console that decodes native output in another encoding than UTF-8, as Windows' does.

@@ -44,8 +44,8 @@ def _new_commits(plan: Plan | None, no_edit: bool) -> list[str] | None:
 class UpdateJob(Job[None]):
     """Update an existing changelist from the git change: the update command, as a job of its options.
 
-    base_branch is resolved, by the backend, and base_given as typed, for messages. per_commit is None unless
-    given."""
+    base_branch is resolved, by the backend, and base_given as typed, for messages. shelve and per_commit are None
+    unless given."""
     changelist: str
     base_branch: str | None = None
     base_given: str | None = None
@@ -53,7 +53,7 @@ class UpdateJob(Job[None]):
     message_file: str | None = None
     no_commit_list: bool = False
     no_edit: bool = False
-    shelve: bool = False
+    shelve: bool | None = None
     ignore_out_of_date: bool = False
     per_commit: bool | None = None
     # An update a per-commit run starts for one of its commits, which leaves the run's checks to the run.
@@ -96,7 +96,7 @@ class UpdateJob(Job[None]):
         return ['update', changelist, *flags]
 
     def run(self) -> Result[None]:
-        workspace_dir, backend = workspace().dir, workspace().backend
+        workspace_dir = workspace().dir
         changelist = self.changelist if self.changelist.isdigit(
         ) else resolve_alias(self.changelist, workspace_dir)
         # A per-commit run checks once, before its steps.
@@ -104,16 +104,35 @@ class UpdateJob(Job[None]):
             check_pending(changelist, workspace_dir)
             if self.per_commit is not None and not self.dry_run:
                 set_per_commit(changelist, self.per_commit, workspace_dir)
-        # Only a run that shelves and opens files has a shelf per commit to give.
-        per_commit = (not self.per_commit_step and self.shelve and not self.no_edit
-                      and (self.per_commit if self.per_commit is not None else find_per_commit(changelist,
-                                                                                               workspace_dir)))
+        found = find_record(changelist, workspace_dir)
+        if self.shelve is not None:
+            return self._update(changelist, found, by_default=False)
+        # A CL that has a shelf is shelved again, as the record knows: --no-edit changes only the description.
+        shelved = found is not None and found[1].base_commit != '' and not self.no_edit
+        return replace(self, shelve=shelved)._update(changelist, found, by_default=shelved)
+
+    def _update(self, changelist: str, found: tuple[str, Record] | None, by_default: bool) -> Result[None]:
+        """Update changelist, with its alias and record, if any, shelving as self.shelve says, by_default if it
+        shelves without being asked."""
+        assert self.shelve is not None, 'run resolves it'
+        workspace_dir, backend = workspace().dir, workspace().backend
+        per_commit = self._shelves_per_commit(changelist)
 
         revision = backend.revision
         review = find_review(changelist, workspace_dir)
         if self.shelve and review is not None and runs_command(review.tool):
             review_tool_config(review.tool, workspace_dir)
-        found = find_record(changelist, workspace_dir)
+
+        def check_latest(base: str | None) -> None:
+            try:
+                check_at_latest_revision(
+                    workspace_dir, base, changelist, revision, skip=self.skips_latest_check)
+            except CommandError as error:
+                if by_default:
+                    error.add_note(f'CL {changelist} has a shelf, so update shelves it. Pass --no-shelve to update '
+                                   'it without shelving.')
+                raise
+
         plan = None
         base_branch = self.base_branch
         given = None if self.base_given is None or base_branch is None else (
@@ -123,8 +142,7 @@ class UpdateJob(Job[None]):
             if self.checks_base:
                 check_base(base_branch, self.base_given or base_branch)
             if self.shelve:
-                check_at_latest_revision(workspace_dir, None if self.no_edit else base_branch, changelist, revision,
-                                         skip=self.skips_latest_check)
+                check_latest(None if self.no_edit else base_branch)
             # As with a record: with one commit or none, one pass does what's asked.
             per_commit = per_commit and count_commits(
                 base_branch, revision) > 1
@@ -139,8 +157,7 @@ class UpdateJob(Job[None]):
                 if (plan.dropped or plan.current.base != found[1].base) and not self.dry_run:
                     update_record(plan.alias, plan.kept, workspace_dir)
             if self.shelve:
-                check_at_latest_revision(workspace_dir, None if self.no_edit else plan.start, changelist, revision,
-                                         skip=self.skips_latest_check)
+                check_latest(None if self.no_edit else plan.start)
             if self.shelve and not self.no_edit:
                 if CatchUpJob(self, plan)():
                     revision = backend.revision
@@ -175,6 +192,13 @@ class UpdateJob(Job[None]):
         if self.dry_run:
             return ok(f'Would update CL {changelist}', changelist=changelist)
         return ok(f'Updated CL {changelist}', changelist=changelist, shelved=self.shelve)
+
+    def _shelves_per_commit(self, changelist: str) -> bool:
+        """Whether the run gives each new commit a shelf: as given, else as the CL's aliases record. Only a run that
+        shelves and opens files has one to give."""
+        if self.per_commit_step or not self.shelve or self.no_edit:
+            return False
+        return self.per_commit if self.per_commit is not None else find_per_commit(changelist, workspace().dir)
 
     def _per_commit(self, changelist: str, base_branch: str, plan: Plan | None,
                     review: Review | None) -> PerCommitJob:

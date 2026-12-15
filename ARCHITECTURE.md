@@ -150,7 +150,9 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   `--no-per-commit` or the alias says to shelve once (`find_per_commit`), through a `PerCommitJob` of `UpdateJob`s
   (`UpdateJob.step`), with `shelf_delay` between them, each step without `-b`, so it opens files from the record's base
   commit too. A given `--per-commit` or `--no-per-commit` is recorded in every alias of the CL (`set_per_commit`).
-  Requires a clean git workspace unless `--no-edit` is given.
+  Without `--shelve` or `--no-shelve`, `update` shelves a CL whose record has a shelf (`base_commit`), unless
+  `--no-edit`, and its refusal of out-of-date files then names `--no-shelve`. Requires a clean git workspace unless
+  `--no-edit` is given.
 
 - **`included.py`** - The commits a changelist includes: `new_record` for `new`, and `plan_update`, which checks the
   included commits' identities (`Backend.commit_identities`), finds dropped ones, and works out where `update` starts

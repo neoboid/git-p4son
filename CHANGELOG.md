@@ -4,6 +4,7 @@
 
 - `new` and `update` shelve once per commit by default, and the alias records `--no-per-commit` for later
   updates
+- `update` shelves a changelist that has a shelf, as a review does; `--no-shelve` skips it
 
 ## 0.16.0
 

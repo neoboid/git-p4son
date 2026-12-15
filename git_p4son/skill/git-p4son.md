@@ -17,7 +17,8 @@ Run commands from anywhere inside the workspace as `git p4son <command>`. Use `-
   user.
 - **Only touch Perforce when asked.** Run `sync`, `cherry-pick`, `new`, `update` and `review` only when the user asks
   for exactly that. Otherwise draft the commits and the CL description, and let the user drive Perforce. Reviews and
-  shelves (`review`, `new --review`, `--shelve`) are seen by reviewers in Swarm, or the workspace's review tool.
+  shelves (`review`, `new --review`, `--shelve`, and `update` of a CL that has a shelf) are seen by reviewers in
+  Swarm, or the workspace's review tool.
   Read-only commands are always fine: `alias list`, `alias show`, `list-changes`, `review-tool list` and `review-tool
   show`, `review-tool`, `writable` and `sync-split-users` without an action, and any command with `--dry-run`.
 - **Let git-p4son talk to Perforce.** Don't run `p4 sync`, `p4 edit`, `p4 add`, `p4 delete`, `p4 revert`, `p4 shelve`
@@ -137,7 +138,7 @@ git checkout -b feature-b           # on top of feature-a, commit part B while A
   `--update-refs` (git 2.38 or later) moves every branch in the stack in one go:
   ```sh
   git checkout feature-a              # commit the fixes
-  git p4son update --shelve
+  git p4son update
   git checkout feature-c && git rebase --update-refs feature-a
   ```
 - After a sync, rebase the whole stack onto `main` the same way, from the top:
@@ -256,19 +257,20 @@ git p4son new -F /tmp/my-feature.txt -b main --review --no-per-commit   # one sh
 
 ## Updating a CL after feedback
 
-Commit the fixes as new commits on top of the branch, without rewriting the reviewed ones, then update the CL. With
-`--shelve` it updates once per new commit, so each one becomes its own patch, as `review` does, unless the CL was
-made with `--no-per-commit`:
+Commit the fixes as new commits on top of the branch, without rewriting the reviewed ones, then update the CL. A CL
+that has a shelf, as a review does, is shelved again by default, once per new commit, so each one becomes its own
+patch, as `review` does, unless the CL was made with `--no-per-commit`:
 
 ```sh
-git p4son update --shelve --dry-run   # check the steps
-git p4son update --shelve
+git p4son update --dry-run   # check the steps
+git p4son update
 ```
 
 The alias of a CL that `new` or `review` made records which commits the CL includes, so `update` works out the
 new ones by itself; don't pass `-b`. Each step opens the changed files in the CL, reverts files that are no longer
-part of the change, and appends the commit to the commit list; `--shelve` replaces the shelf, which adds a new patch
-to the Swarm review. The entries the commit list already has are left as they are, so the user may reword them in
+part of the change, and appends the commit to the commit list; the shelve replaces the shelf, which adds a new
+patch to the Swarm review. `--no-shelve` updates the CL without touching the review, such as to build and test
+first. The entries the commit list already has are left as they are, so the user may reword them in
 the CL. If a step fails, `update` returns to the branch and names the step that failed: tell the user what failed;
 after fixing it, run the same command again, which skips the commits that worked.
 
@@ -283,7 +285,8 @@ after fixing it, run the same command again, which skips the commits that worked
   the sync's changes get a patch of their own. That's expected: leave it on the branch.
 - **A CL whose alias records nothing**, made by `alias new` or an older git-p4son, needs the range: count the new
   commits by comparing the commit list in `p4 describe -s <CL>` with `git log --oneline main..`, then run
-  `git p4son update -b HEAD~2 --shelve`, replacing 2 with the number.
+  `git p4son update -b HEAD~2 --shelve`, replacing 2 with the number: without a record, `update` shelves only
+  with `--shelve`.
 
 To reword the description, `-F FILE` or `-m MESSAGE` replaces everything above the commit list. Add `--no-edit` to
 change only the description and leave the files alone. `--no-commit-list` leaves the commit list as it is.
@@ -295,13 +298,13 @@ table that goes with a code change. Two things decide which patch they land in:
 
 - **A placeholder commit gives the asset its own entry.** An empty commit whose subject describes the asset change,
   `git commit --allow-empty -m "Add the Other string to the quests string table"`, puts a line in the commit list.
-  `review` and `update --shelve` handle it like any other commit. Its step adds no patch until the asset is in
+  `review` and `update` handle it like any other commit. Its step adds no patch until the asset is in
   the CL: shelving files that have not changed is a no-op in Swarm.
 - **Every shelve takes everything open in the CL.** git-p4son replays git-tracked files commit by commit, but an
   asset already open in the CL goes up with the first shelve of a run, whichever commit it belongs to.
 
 So keep the asset out of the review CL while the commits before it are shelved, for example in the default
-changelist. Put the placeholder commit last, run `review` or `update --shelve` as usual, then move the
+changelist. Put the placeholder commit last, run `review` or `update` as usual, then move the
 asset into the CL and shelve once more. The asset then arrives as its own patch, right after the code:
 
 ```sh
@@ -379,12 +382,14 @@ events. Prefer `--porcelain` alone where a command has it.
   example checked out but never edited, revert just those with `p4 revert -a <files>`: `-a` only reverts files
   whose content is unchanged, so edited files stay opened for the user to deal with. Ask the user first. Files in a
   CL made by `new` or `review` are opened too, and usually unchanged while `main` is checked out; reverting them
-  keeps the shelf and the Swarm review. `git p4son update` opens them again later; add `--shelve` only when the user
-  asks to re-shelve.
+  keeps the shelf and the Swarm review. `git p4son update --no-shelve` opens them again later; leave out
+  `--no-shelve` only when the user asks to re-shelve, as `update` shelves a CL that has a shelf.
 - **A shelve refuses because files are not at the latest revision** ("Files in the change are not at the latest
   revision. ..."). Someone submitted the listed files since the last sync, so the review would show them against an
   older revision. Tell the user, and offer to sync (`git p4son sync`) and rebase the branch onto it, which they may
-  want to drive themselves. Pass `--ignore-out-of-date` only when the user says to shelve anyway.
+  want to drive themselves. Pass `--ignore-out-of-date` only when the user says to shelve anyway. When the user
+  didn't ask to shelve, and `update` shelved only because the CL has a shelf, `--no-shelve` updates it without the
+  check.
 - **p4 did not open files of the change** ("p4 did not open N of M files in CL ..."). Nothing was shelved. When p4
   said a file is ignored, it matches `.p4ignore`: tell the user, who either leaves it out of the commits or changes
   `.p4ignore` first. Otherwise report what p4 said, such as a file opened in another CL or locked by someone else.

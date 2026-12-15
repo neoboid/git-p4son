@@ -78,6 +78,14 @@ class TestFormat(unittest.TestCase):
 
 
 class TestEditing(unittest.TestCase):
+    def test_add_review_keyword_unless_one_is_there(self):
+        description = Description(message=['Title'])
+        self.assertTrue(description.add_review_keyword())
+        self.assertEqual(description.keywords, ['#review'])
+        description = Description(message=['Title'], keywords=['#review-12'])
+        self.assertFalse(description.add_review_keyword())
+        self.assertEqual(description.keywords, ['#review-12'])
+
     def test_set_message_takes_its_keyword(self):
         d = Description(['Old'], keywords=['#review-1'])
         d.set_message('New\n\n#review-1')

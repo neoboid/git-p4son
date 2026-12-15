@@ -7,10 +7,12 @@ import unittest
 from git_p4son import CONFIG_DIR
 from git_p4son.changelist_store import (
     alias_changes,
+    alias_review,
     alias_for_change,
     find_record,
     find_per_commit,
     find_review,
+    has_alias,
     mark_review_started,
     Record,
     Review,
@@ -23,6 +25,7 @@ from git_p4son.changelist_store import (
     load_changelist_alias,
     lowercase_aliases,
     migrate_changelist_aliases,
+    record_review_tool,
     rename_changelist_alias,
     save_changelist_alias,
     set_per_commit,
@@ -369,6 +372,29 @@ class TestPerCommit(AliasStoreTestCase):
         self.assertNotIn('per_commit', self.read('c'))
         set_per_commit('101', True, self.ws)
         self.assertTrue(find_per_commit('101', self.ws))
+
+
+class TestRecordReviewTool(WorkspaceTestCase):
+    def test_every_alias_of_the_cl_records_the_tool_unstarted(self):
+        record = Record('main', 'abc', ['1'])
+        save_changelist_alias('a', '101', self.ws, force=False, record=record)
+        save_changelist_alias('b', '101', self.ws,
+                              force=False, review_tool='old')
+        mark_review_started('b', self.ws)
+        save_changelist_alias('c', '102', self.ws, force=False)
+        record_review_tool('101', 'my-tool', self.ws)
+        self.assertEqual(find_review('101', self.ws),
+                         Review('a', 'my-tool', False))
+        self.assertEqual(alias_review('b', self.ws),
+                         Review('b', 'my-tool', False))
+        self.assertEqual(find_record('101', self.ws), ('a', record))
+        self.assertIsNone(find_review('102', self.ws))
+
+    def test_has_alias(self):
+        self.assertFalse(has_alias('101', self.ws))
+        save_changelist_alias('a', '101', self.ws, force=False)
+        self.assertTrue(has_alias('101', self.ws))
+        self.assertFalse(has_alias('102', self.ws))
 
 
 class TestAliasNamesIgnoreCase(AliasStoreTestCase):

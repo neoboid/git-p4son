@@ -404,10 +404,11 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   may record a jj change (`change = "..."`), at most one alias per change, as saving moves the record:
   `alias_for_change`, `aliases_by_change` and `alias_changes`. An alias can record a review tool (`review_tool`) and,
   once the tool has run for the CL, `review_started` (`find_review`, `alias_review`, `set_review_tool`,
-  `mark_review_started`), and `per_commit = false` for a CL shelved once for the whole change rather than once per
-  commit (`find_per_commit`, `set_per_commit`). `_write_alias` writes a whole `_Alias`, so every write keeps them.
-  The old `.git-p4son/changelists/<name>` store is still read; writes move an alias out of it, and
-  `migrate_changelist_aliases`, which `alias clean` runs first, moves the rest.
+  `mark_review_started`, and `record_review_tool` for a review `update --review` creates), and `per_commit = false`
+  for a CL shelved once for the whole change rather than once per commit (`find_per_commit`, `set_per_commit`).
+  `_write_alias` writes a whole `_Alias`, so every write keeps them. The old `.git-p4son/changelists/<name>` store is
+  still read; writes move an alias out of it, and `migrate_changelist_aliases`, which `alias clean` runs first, moves
+  the rest.
 
 - **`sync_branch.py`** - The sync branch: `[sync] branch` (`get_sync_branch_setting`), `DEFAULT_SYNC_BRANCH`,
   `sync_branch_name`, the setting else `main` without checking it exists, and `choose_sync_branch`, the `--branch`,

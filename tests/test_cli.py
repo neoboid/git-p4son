@@ -185,10 +185,10 @@ class TestCreateParser(unittest.TestCase):
                 self.assertTrue(self.parser.parse_args(
                     [*argv, '--per-commit']).per_commit)
 
-    def test_review_is_new_review_per_commit(self):
+    def test_review_is_new_review(self):
         args = self.parser.parse_args(['review', '-b', 'main'])
         self.assertEqual((args.review, args.per_commit, args.shelve, args.no_alias),
-                         (True, True, False, False))
+                         (True, None, False, False))
 
     def test_review_sets_every_argument_new_has(self):
         """new_command reads them all, so one review left out would fail at runtime."""
@@ -285,8 +285,7 @@ class TestCleanCheckDefault(unittest.TestCase):
         return getattr(args, 'needs_clean', lambda args: False)(args)
 
     def test_commands_that_open_files_need_a_clean_workspace(self):
-        for argv in (['new', '-b', 'main'], ['update'], ['update', '--no-edit', '--per-commit'],
-                     ['new', '-b', 'main', '--per-commit'], ['review', '-b', 'main']):
+        for argv in (['new', '-b', 'main'], ['update'], ['review', '-b', 'main']):
             with self.subTest(argv=argv):
                 self.assertTrue(self.needs_clean(argv))
 
@@ -313,8 +312,7 @@ class TestRunCommand(unittest.TestCase):
 
     @mock.patch('git_p4son.cli.update_command', return_value=0)
     def test_checks_the_workspace_once_before_a_command_that_edits(self, _update, _ws):
-        for argv, checks in ((['update', '100'], 1), (['update', '100', '--no-edit'], 0),
-                             (['update', '100', '--no-edit', '--per-commit'], 1), (['list-changes'], 0)):
+        for argv, checks in ((['update', '100'], 1), (['update', '100', '--no-edit'], 0), (['list-changes'], 0)):
             with self.subTest(argv=argv), mock.patch('git_p4son.cli.list_changes_command', return_value=0):
                 self.check_clean.reset_mock()
                 self.check_on_sync_tip.reset_mock()

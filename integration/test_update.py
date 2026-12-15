@@ -127,13 +127,15 @@ def test_update_takes_a_new_base_with_b_when_the_recorded_one_is_gone(workspace:
                                         f'{DEPOT}/src/helper2.c': 'add'}
 
 
-def test_update_per_commit_folds_in_each_commit_in_turn(workspace: Workspace) -> None:
+def test_update_shelve_folds_in_each_commit_in_turn(workspace: Workspace) -> None:
     change = _new(workspace)
     for name in ('one', 'two'):
         workspace.commit(f'Add {name}', write={
                          f'src/{name}.c': f'int {name}() {{ return 1; }}\n'})
 
-    workspace.p4son('update', '--per-commit', 'feature')
+    run = workspace.p4son('update', '--shelve', 'feature')
+
+    assert 'Ran 2 steps' in run.stdout
 
     assert workspace.opened(change) == {f'{DEPOT}/src/main.c': 'edit', f'{DEPOT}/src/one.c': 'add',
                                         f'{DEPOT}/src/two.c': 'add'}

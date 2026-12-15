@@ -137,7 +137,7 @@ git checkout -b feature-b           # on top of feature-a, commit part B while A
   `--update-refs` (git 2.38 or later) moves every branch in the stack in one go:
   ```sh
   git checkout feature-a              # commit the fixes
-  git p4son update --per-commit --shelve
+  git p4son update --shelve
   git checkout feature-c && git rebase --update-refs feature-a
   ```
 - After a sync, rebase the whole stack onto `main` the same way, from the top:
@@ -213,7 +213,8 @@ and its progress in `.git-p4son/sync-progress.toml`, and stays on the sync branc
 The usual way to put a branch up for review is `review`. It checks out the branch's commits one at a time, oldest
 first, creates or updates the CL on each and shelves it, then returns to the branch. Each shelf becomes a patch in
 the Swarm review, so every git commit shows up as its own patch and reviewers can step through the commits in order.
-`review` is short for `new --review --per-commit`.
+`review` is short for `new --review`, which shelves once per commit unless `--no-per-commit` says to shelve once
+for the whole change. The alias records which, and later updates follow it.
 
 1. Write the CL description to a file outside the workspace: the title on the first line, then a short description
    of the change. Everything above `Changes included:` is yours, and `update` keeps it; git-p4son writes the commit
@@ -243,24 +244,25 @@ Notes:
   `--no-commit-list` leaves it out, so the description holds exactly the text from the file, plus `#review`. Use it
   for a single-commit change, where a one-entry list would just repeat the title.
 - If a step fails, `review` returns to the branch and names the step and commit that failed. Tell the user what
-  failed. Once the CL exists, the error gives the `git p4son update ... --per-commit --shelve` command that finishes
+  failed. Once the CL exists, the error gives the `git p4son update ... --shelve --per-commit` command that finishes
   the review after the fix; when the first step (`new`) failed, there is no CL yet, so run `review` again.
 
-To create a CL without the per-commit steps, use `new`:
+To create a CL without the per-commit steps, use `new` without shelving, or with `--no-per-commit`:
 
 ```sh
-git p4son new -F /tmp/my-feature.txt -b main            # CL with all files changed since main
-git p4son new -F /tmp/my-feature.txt -b main --review   # same, plus shelve and create a Swarm review
+git p4son new -F /tmp/my-feature.txt -b main            # CL with all files changed since main, not shelved
+git p4son new -F /tmp/my-feature.txt -b main --review --no-per-commit   # one shelf, and a Swarm review
 ```
 
 ## Updating a CL after feedback
 
-Commit the fixes as new commits on top of the branch, without rewriting the reviewed ones, then update the CL once
-per new commit, so each one becomes its own patch, as `review` does:
+Commit the fixes as new commits on top of the branch, without rewriting the reviewed ones, then update the CL. With
+`--shelve` it updates once per new commit, so each one becomes its own patch, as `review` does, unless the CL was
+made with `--no-per-commit`:
 
 ```sh
-git p4son update --per-commit --shelve --dry-run   # check the steps
-git p4son update --per-commit --shelve
+git p4son update --shelve --dry-run   # check the steps
+git p4son update --shelve
 ```
 
 The alias of a CL that `new` or `review` made records which commits the CL includes, so `update` works out the
@@ -281,7 +283,7 @@ after fixing it, run the same command again, which skips the commits that worked
   the sync's changes get a patch of their own. That's expected: leave it on the branch.
 - **A CL whose alias records nothing**, made by `alias new` or an older git-p4son, needs the range: count the new
   commits by comparing the commit list in `p4 describe -s <CL>` with `git log --oneline main..`, then run
-  `git p4son update -b HEAD~2 --per-commit --shelve`, replacing 2 with the number.
+  `git p4son update -b HEAD~2 --shelve`, replacing 2 with the number.
 
 To reword the description, `-F FILE` or `-m MESSAGE` replaces everything above the commit list. Add `--no-edit` to
 change only the description and leave the files alone. `--no-commit-list` leaves the commit list as it is.
@@ -293,13 +295,13 @@ table that goes with a code change. Two things decide which patch they land in:
 
 - **A placeholder commit gives the asset its own entry.** An empty commit whose subject describes the asset change,
   `git commit --allow-empty -m "Add the Other string to the quests string table"`, puts a line in the commit list.
-  `review` and `update --per-commit` handle it like any other commit. Its step adds no patch until the asset is in
+  `review` and `update --shelve` handle it like any other commit. Its step adds no patch until the asset is in
   the CL: shelving files that have not changed is a no-op in Swarm.
 - **Every shelve takes everything open in the CL.** git-p4son replays git-tracked files commit by commit, but an
   asset already open in the CL goes up with the first shelve of a run, whichever commit it belongs to.
 
 So keep the asset out of the review CL while the commits before it are shelved, for example in the default
-changelist. Put the placeholder commit last, run `review` or `update --per-commit --shelve` as usual, then move the
+changelist. Put the placeholder commit last, run `review` or `update --shelve` as usual, then move the
 asset into the CL and shelve once more. The asset then arrives as its own patch, right after the code:
 
 ```sh
@@ -346,8 +348,8 @@ events. Prefer `--porcelain` alone where a command has it.
 - **The branch is not based on the latest sync** ("... is not based on the latest main, which is what Perforce
   last synced the workspace to."). `new`, `update` and `review` open files only from a change that contains the
   sync branch's latest commit, as the files of an older fork would undo what the sync brought in. Rebase the branch
-  onto `main`, or the whole stack from the top, and run the command again. No option skips it; `update --no-edit`
-  without `--per-commit`, which opens no files, runs without it.
+  onto `main`, or the whole stack from the top, and run the command again. No option skips it; `update --no-edit`,
+  which opens no files, runs without it.
 - **There is no sync branch** ("There is no sync branch main, ..."). The same commands need the branch that
   `[sync] branch` names, which sync commits onto. Ask the user which branch that is, such as after renaming it, and
   set `[sync] branch` in `.git-p4son/config.toml` to it.

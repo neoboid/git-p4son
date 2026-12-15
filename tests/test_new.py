@@ -7,6 +7,7 @@ from unittest import mock
 
 from git_p4son.changelist_store import (
     Review,
+    find_per_commit,
     find_record,
     find_review,
     list_changelist_aliases,
@@ -34,7 +35,10 @@ from tests.helpers import (
 
 
 class NewTestCase(P4RepoTestCase):
-    """new on branch feature, two commits on from main."""
+    """new on branch feature, two commits on from main, shelving once for the change unless argv says otherwise, as
+    the per-commit classes test the default."""
+
+    ARGV = ['new', 'feat', '-m', 'Feature', '-b', 'main', '--no-per-commit']
 
     def build_workspace(self):
         super().build_workspace()
@@ -42,14 +46,10 @@ class NewTestCase(P4RepoTestCase):
 
     def new(self, *argv, **overrides):
         """Run new for alias feat with argv; returns everything it printed."""
-        return self.run_command(
-            new_command, ['new', 'feat', '-m', 'Feature', '-b', 'main', *argv],
-            **overrides)
+        return self.run_command(new_command, [*self.ARGV, *argv], **overrides)
 
     def new_fails(self, *argv, message):
-        return self.command_fails(
-            new_command, ['new', 'feat', '-m', 'Feature', '-b', 'main', *argv],
-            message)
+        return self.command_fails(new_command, [*self.ARGV, *argv], message)
 
 
 class TestNew(NewTestCase):
@@ -551,21 +551,6 @@ class TestNewPerCommitWithoutReview(PerCommitTestCase):
         self.assertEqual(len(self.shelves()), 2)
         self.sleep.assert_called_once_with(5)
 
-    def test_without_shelve_opens_the_files_once_per_commit_and_never_sleeps(self):
-        out = self.new()
-        self.assertEqual(self.p4.pending['101'], FEATURE_DESCRIPTION)
-        self.assertEqual(self.p4.opened, FEATURE_OPENED)
-        self.assertEqual(self.p4.shelved, {})
-        self.assertEqual(len(recorded('101', self.ws).included), 2)
-        self.assertIn(
-            'Ran 2 steps, git p4son new my-feature, then git p4son update my-feature\n', out)
-        self.sleep.assert_not_called()
-
-    def test_failure_says_how_to_resume_without_shelving(self):
-        patch_steps(self, UpdateJob, fail_steps(CommandError('p4 said no')))
-        self.new_fails(
-            message=r'resume with: git p4son update my-feature --per-commit$')
-
     def test_the_hint_after_the_first_step_fails_past_creating_resumes(self):
         """The record includes no commit until its files are opened, so the hinted update redoes the first."""
         with mock.patch('git_p4son.new.edit_and_shelve', side_effect=CommandError('p4 said no')), \
@@ -577,8 +562,45 @@ class TestNewPerCommitWithoutReview(PerCommitTestCase):
         self.assertEqual(len(self.shelves()), 2)
         self.assertEqual(len(recorded('101', self.ws).included), 2)
 
-    def test_no_alias_is_refused_before_creating(self):
-        self.new_fails('--no-alias', message='--no-alias')
+
+class TestNewPerCommitByDefault(PerCommitTestCase):
+    """new without --per-commit: a CL that shelves is built commit by commit, and the alias records the choice."""
+
+    COMMAND = ['new', 'my-feature']
+
+    def test_shelve_shelves_once_per_commit(self):
+        self.new('--shelve')
+        self.assertEqual(len(self.shelves()), 2)
+        self.assertTrue(find_per_commit('101', self.ws))
+
+    def test_review_shelves_once_per_commit(self):
+        self.new('--review')
+        self.assertEqual(len(self.shelves()), 2)
+
+    def test_no_per_commit_shelves_once_and_is_recorded(self):
+        out = self.new('--shelve', '--no-per-commit')
+        self.assertNotIn('Step 1', out)
+        self.assertEqual(len(self.shelves()), 1)
+        self.assertFalse(find_per_commit('101', self.ws))
+
+    def test_without_shelving_one_pass(self):
+        for argv in ([], ['--per-commit']):
+            with self.subTest(argv=argv):
+                out = self.new(*argv, '--force')
+                self.assertNotIn('Step 1', out)
+                self.assertEqual(set(self.p4.opened), set(FEATURE_OPENED))
+                self.assertTrue(find_per_commit(
+                    load_changelist_alias('my-feature', self.ws), self.ws))
+                self.p4.opened.clear()
+
+    def test_no_alias_shelves_once(self):
+        out = self.new('--no-alias', '--shelve')
+        self.assertNotIn('Step 1', out)
+        self.assertEqual(len(self.shelves()), 1)
+
+    def test_no_alias_with_per_commit_is_refused(self):
+        self.new_fails('--no-alias', '--shelve',
+                       '--per-commit', message='--no-alias')
         self.assertEqual(self.p4.pending, {})
 
 

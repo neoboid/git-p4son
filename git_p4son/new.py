@@ -31,7 +31,7 @@ class NewJob(Job[None]):
     """Create a changelist from the git change, at once or commit by commit: the new command, as a job of its options.
 
     base_branch is resolved, by the backend, and base_given as typed, for the record. review is set by --review-tool
-    too."""
+    too. per_commit is None unless given."""
     alias: str | None
     base_branch: str
     base_given: str
@@ -43,7 +43,7 @@ class NewJob(Job[None]):
     shelve: bool = False
     force: bool = False
     ignore_out_of_date: bool = False
-    per_commit: bool = False
+    per_commit: bool | None = None
     # The new a per-commit run starts for its first commit, which leaves the run's checks and hints to the run.
     per_commit_step: bool = False
     dry_run: bool = False
@@ -62,6 +62,16 @@ class NewJob(Job[None]):
     @property
     def shelves(self) -> bool:
         return self.shelve or self.review
+
+    @property
+    def runs_per_commit(self) -> bool:
+        """Whether new builds the changelist commit by commit: when it shelves, by default if it has the alias that
+        names the changelist in the later steps."""
+        if self.per_commit_step or not self.shelves:
+            return False
+        if self.per_commit is None:
+            return self.alias is not None and not self.no_alias
+        return self.per_commit
 
     def command_lines(self) -> tuple[list[str], list[str]]:
         """The new for the first commit and the update for the others, both shelving if new would, as git p4son
@@ -82,7 +92,7 @@ class NewJob(Job[None]):
             if number == 1:
                 assert base is not None
                 return replace(self, base_branch=base, base_given=base_name, message=message or self.message,
-                               message_file=None, per_commit=False, per_commit_step=True, dry_run=False)
+                               message_file=None, per_commit_step=True, dry_run=False)
             return UpdateJob(self.alias, no_commit_list=self.no_commit_list, shelve=self.shelves,
                              ignore_out_of_date=self.ignore_out_of_date, per_commit_step=True)
         return make
@@ -97,7 +107,7 @@ class NewJob(Job[None]):
         if self.shelves:
             check_at_latest_revision(workspace_dir, self.base_branch, None, backend.revision,
                                      skip=self.ignore_out_of_date or self.per_commit_step)
-        if self.per_commit:
+        if self.runs_per_commit:
             return self._per_commit(tool)
         revision = backend.revision
 
@@ -219,7 +229,8 @@ def create(new: NewJob, tool: str | None, revision: str) -> Result[tuple[str, Re
         record = new_record(base, resolve_commit(new.base_branch, workspace_dir), revision,
                             new.shelves, backend, workspace_dir)
         save_changelist_alias(new.alias, changelist, workspace_dir, force=new.force, change=change,
-                              record=replace(record, base_commit='', included=[]), review_tool=tool)
+                              record=replace(record, base_commit='', included=[]), review_tool=tool,
+                              per_commit=new.per_commit is not False)
     return ok(f'Created CL {changelist}{alias_note}', (changelist, record), changelist=changelist, alias=new.alias)
 
 

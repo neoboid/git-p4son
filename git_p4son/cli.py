@@ -395,11 +395,9 @@ Examples:
     )
     new_parser.add_argument(
         '--per-commit',
-        action='store_true',
-        help='Create the changelist on the first commit since the base branch, '
-             'then update it once per later commit, oldest first, with each '
-             'commit checked out in turn. With --shelve or --review each commit '
-             'gets a shelf of its own'
+        action=argparse.BooleanOptionalAction,
+        help='When shelving, give each commit a shelf of its own, or shelve once for the whole change; the alias '
+             'records the choice for update. By default per commit, unless --no-alias'
     )
 
     update_parser = subparsers.add_parser(
@@ -442,10 +440,9 @@ Examples:
     _add_ignore_out_of_date(update_parser)
     update_parser.add_argument(
         '--per-commit',
-        action='store_true',
-        help='Update the changelist once per commit since the base branch, '
-             'oldest first, with each commit checked out in turn. With --shelve '
-             'each commit gets a shelf of its own'
+        action=argparse.BooleanOptionalAction,
+        help='When shelving, give each new commit a shelf of its own, or shelve them once; the CL\'s alias records '
+             'the choice for later updates. By default as the alias records, else per commit'
     )
 
     list_changes_parser = subparsers.add_parser(
@@ -573,7 +570,7 @@ Examples:
     )
     review_parser.set_defaults(
         func=new_command, new_alias=True, needs_clean=_always,
-        review=True, per_commit=True, shelve=False, no_alias=False)
+        review=True, per_commit=None, shelve=False, no_alias=False)
     _add_new_args(review_parser)
     _add_dry_run(
         review_parser, 'Print the steps, one per commit, without running them')
@@ -891,8 +888,7 @@ def _always(args: argparse.Namespace) -> bool:
 
 def _needs_clean_to_edit(args: argparse.Namespace) -> bool:
     """Unless --no-edit, as opening and reverting files relies on every tracked file matching the change."""
-    # --per-commit checks out each commit, which git would carry changes into.
-    return not args.no_edit or args.per_commit
+    return not args.no_edit
 
 
 def _needs_clean(args: argparse.Namespace) -> bool:

@@ -23,6 +23,7 @@ from git_p4son.cli import (
 from git_p4son.common import CommandError, RunError
 from git_p4son.config import ConfigError, ensure_config_dir
 from git_p4son.git_backend import GitBackend
+from git_p4son.jobs import ok, run_job
 from git_p4son.log import log
 from tests.helpers import FakeP4, GitRepoTestCase, WorkspaceTestCase, captured_output, start_patch
 
@@ -839,7 +840,6 @@ class TestLogFile(GitRepoTestCase):
     def test_a_run_writes_its_events_to_a_log_file(self):
         self.write_config('')
         self.p4son('list-changes', '-b', 'HEAD')
-        log.file_log.close()
         [name] = self.logs()
         self.assertTrue(name.endswith('-list-changes.jsonl'))
         with open(os.path.join(self.ws, '.git-p4son', 'logs', name), encoding='utf-8') as f:
@@ -864,7 +864,6 @@ class TestLogFile(GitRepoTestCase):
         with mock.patch('git_p4son.cli.init_command', handler), captured_output():
             with self.assertRaises(CommandError):
                 run_command(create_parser().parse_args(['init']))
-        log.file_log.close()
         folder = os.path.join(self.ws, '.git-p4son', 'logs')
         names = self.logs()
         if not names:
@@ -893,6 +892,21 @@ class TestLogFile(GitRepoTestCase):
                 self.assertRaisesRegex(CommandError, '^Stopped$'):
             run_command(create_parser().parse_args(['init']))
         self.assertEqual(self.logs(), [])
+
+    def test_a_run_after_one_without_a_log_file_writes_its_whole_run(self):
+        self.write_config('[core]\nlog = false\n')
+        self.p4son('list-changes', '-b', 'HEAD')
+        events = self.init(sets_up=True)
+        self.assertEqual(events[0]['kind'], 'job_start')
+
+    def test_a_run_s_log_file_holds_only_its_own_events(self):
+        """Jobs run outside a run, as tests run them, don't reach the next run's log file."""
+        self.p4son('list-changes', '-b', 'HEAD')
+        with captured_output():
+            run_job('Stray job', lambda: ok('Done'))
+        events = self.init(sets_up=True)
+        self.assertEqual((events[0]['kind'], events[0]
+                         ['title']), ('job_start', 'git p4son init'))
 
     def test_init_that_stops_before_setting_the_workspace_up_writes_none(self):
         self.assertIsNone(self.init(sets_up=False))

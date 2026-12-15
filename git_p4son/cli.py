@@ -732,9 +732,14 @@ def completion_command(args: argparse.Namespace) -> int:
 
 
 def run_command(args: argparse.Namespace) -> int:
-    """Run the command as the root job, whose result is the exit code."""
-    with log.quiet(getattr(args, 'quiet', False)):
-        return run_job(f'git p4son {args.command}', lambda: _result(args), root=True)
+    """Run the command as the root job, whose result is the exit code, then end the log file it opened."""
+    # The run's log file starts with its own events, not ones kept from jobs run before it in the process.
+    log.file_log.close()
+    try:
+        with log.quiet(getattr(args, 'quiet', False)):
+            return run_job(f'git p4son {args.command}', lambda: _result(args), root=True)
+    finally:
+        log.file_log.close()
 
 
 def _result(args: argparse.Namespace) -> Result[int]:

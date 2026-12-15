@@ -5,7 +5,8 @@ lambda given to run_job.
 
 A job either runs commands (a leaf) or starts jobs (a composite); strict mode, which the tests run in, refuses one
 that does both. Jobs find the workspace they run against with workspace(), which in_workspace sets for a subtree.
-A job asks a question with ask(), which the answers given_answers holds answer, or else the frontend."""
+A job asks a question with ask(), which the answers given_answers holds answer, or else the question's default under
+taking_defaults, or else the frontend."""
 
 import contextlib
 import contextvars
@@ -262,14 +263,33 @@ def given_answers(answers: dict[str, str]) -> Iterator[None]:
         _given.reset(token)
 
 
+_defaults: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    'git_p4son_defaults', default=False)
+
+
+@contextlib.contextmanager
+def taking_defaults(on: bool = True) -> Iterator[None]:
+    """Answer the block's questions not answered up front with their defaults, without asking the frontend."""
+    token = _defaults.set(on)
+    try:
+        yield
+    finally:
+        _defaults.reset(token)
+
+
 def answer_given(key: str) -> bool:
     """Whether the question key names is answered up front."""
     return key in _given.get()
 
 
+def asks_frontend(key: str) -> bool:
+    """Whether ask() would ask the frontend the question key names, as neither an answer given nor its default does."""
+    return not answer_given(key) and not _defaults.get()
+
+
 def ask(question: Question) -> str | None:
-    """The option chosen for question: the answer given for its key, else the frontend's; None when none answers it,
-    as at the end of input, or for a frontend that cannot ask.
+    """The option chosen for question: the answer given for its key, else its default when taking defaults, else the
+    frontend's; None when none answers it, as at the end of input, or for a frontend that cannot ask.
 
     Raises CommandError for a given answer that is not one of the options."""
     log.tree.emit('question', log.quiet_mode, **question.data())
@@ -280,6 +300,9 @@ def ask(question: Question) -> str | None:
             raise CommandError(f'{question.key}={given} is not an answer to "{question.text}". Answer one of: '
                                f'{", ".join(question.options)}')
         source = 'given'
+    elif not asks_frontend(question.key):
+        answer = question.default
+        source = 'default' if answer is not None else 'none'
     else:
         answer = log.answer(question)
         source = 'frontend' if answer is not None else 'none'

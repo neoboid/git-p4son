@@ -6,7 +6,7 @@ from unittest import mock
 
 from git_p4son.common import CommandError
 from git_p4son.events import Event
-from git_p4son.jobs import answer_given, ask, given_answers, job, ok, run_job
+from git_p4son.jobs import answer_given, ask, given_answers, job, ok, run_job, taking_defaults
 from git_p4son.log import log
 from git_p4son.questions import Question, yes_no
 from tests.helpers import add_sink, captured_output
@@ -72,6 +72,26 @@ class TestAsk(unittest.TestCase):
         self.assertEqual(out.getvalue().lstrip(
             '\n'), '# Asking\nKeep it? no (given)\n[ok] Asked\n')
         self.assertFalse(answer_given('keep'))
+
+    def test_taking_defaults_answers_with_the_default_and_says_so(self):
+        with mock.patch('builtins.input') as mock_input, captured_output() as out, taking_defaults():
+            self.assertEqual(asking(yes_no('keep', 'Keep it?', True)), 'yes')
+        mock_input.assert_not_called()
+        self.assertEqual(out.getvalue().lstrip(
+            '\n'), '# Asking\nKeep it? yes (default)\n[ok] Asked\n')
+        self.assertEqual(self.recorded('answer'), [
+            {'key': 'keep', 'text': 'Keep it?', 'answer': 'yes', 'source': 'default'}])
+
+    def test_taking_defaults_still_takes_an_answer_given(self):
+        with captured_output(), taking_defaults(), given_answers({'keep': 'n'}):
+            self.assertEqual(asking(yes_no('keep', 'Keep it?', True)), 'no')
+
+    def test_taking_defaults_answers_none_without_a_default(self):
+        with mock.patch('builtins.input') as mock_input, captured_output() as out, taking_defaults():
+            self.assertIsNone(asking(_BRANCH))
+        mock_input.assert_not_called()
+        self.assertNotIn('(default)', out.getvalue())
+        self.assertEqual(self.recorded('answer')[0]['source'], 'none')
 
     def test_a_given_answer_that_is_no_option_is_refused(self):
         with given_answers({'depot-root': 'everything'}), captured_output(), \

@@ -169,8 +169,8 @@ class TerminalRenderer:
                     print(f'{pad}  {line}')
         elif event.kind == 'elapsed':
             print(f'{pad}elapsed: {data["duration"]}')
-        elif event.kind == 'answer' and data['source'] == 'given':
-            print(f'{pad}{data["text"]} {data["answer"]} (given)')
+        elif event.kind == 'answer' and data['source'] in ('given', 'default'):
+            print(f'{pad}{data["text"]} {data["answer"]} ({data["source"]})')
 
     def answer(self, question: Question, depth: int) -> str | None:
         """Ask question on the terminal, under what it is about; None at the end of input."""

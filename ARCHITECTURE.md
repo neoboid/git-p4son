@@ -488,14 +488,14 @@ and the log file, decide how it looks. The flow is job -> `log` call -> event in
   `list-changes`' list, which quiet output still prints, unindented. `plural` formats counts.
 
 - **`render.py`** - The sinks. `TerminalRenderer` draws the events flat, as git-p4son always has, a job that started
-  others getting a second heading for its result, or as a tree indented by depth (`--output tree`), with a spinner on an
-  open command line. It ends the run with its report: the items jobs reported, under their titles, the command's result
-  and every warning, or, on stderr, the failure, with what was done before it, the job stack and the items each job
-  attached, the error and the advice under `Next:`. Writes to stderr flush stdout first, so merged streams keep their
-  order. `JsonLinesRenderer` (`--output json`) writes each event as a JSON object, leaving out what commands printed
-  and, unless verbose, their stdin, and answers no question, so an agent answers up front by the question's key. Its
-  `child_output_as_events` has a command run on the terminal, such as a review tool, log its output as `output`
-  events, so stdout holds only events.
+  others getting a second heading for its result, or as a tree indented by depth (`--output tree`), the root's own
+  steps level with it and headed `#` to `###` by depth, with a spinner on an open command line. It ends the run with
+  its report: the items jobs reported, under their titles, the command's result and every warning, or, on stderr, the
+  failure, with what was done before it, the job stack and the items each job attached, the error and the advice under
+  `Next:`. Writes to stderr flush stdout first, so merged streams keep their order. `JsonLinesRenderer`
+  (`--output json`) writes each event as a JSON object, leaving out what commands printed and, unless verbose, their
+  stdin, and answers no question, so an agent answers up front by the question's key. Its `child_output_as_events` has
+  a command run on the terminal, such as a review tool, log its output as `output` events, so stdout holds only events.
   `FileLog` writes every event, quiet ones and up to the last 500 lines of each command's output and stdin included, to
   `.git-p4son/logs/<time>-<pid>-<command>.jsonl`, holding the events until the workspace is known, or for `init`
   until it has set the workspace up (its parser's `log_once_set_up`), dropping them when the run has no log file, and

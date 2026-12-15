@@ -1219,7 +1219,8 @@ Job stack:
     [err] Workspace has p4-opened files tracked by git. Revert them first: ...
 ```
 
-`--output tree` indents each step under the one it runs in, in place of the second headings. `--output json` writes one
+`--output tree` indents each step under the one it runs in, in place of the second headings, with `#` heading the run,
+`##` its steps and `###` every step below them, and a blank line between the blocks. `--output json` writes one
 JSON object per line for each event, a step's start (`job_start`) and end (`job_end`, with its status, message and
 data), a command and its exit code, a status line, a list (`item`) and so on, each with its step's `job` id, its
 `parent` and its `depth`. A failure is the `failure` of the last `job_end`, the command's own, with its job stack, error

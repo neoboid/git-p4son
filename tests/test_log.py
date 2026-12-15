@@ -14,7 +14,9 @@ from unittest import mock
 
 from typing import cast
 
-from git_p4son.jobs import ok, run_job
+from git_p4son.common import CommandError
+from git_p4son.jobs import ok, run_job, show
+from git_p4son.report import Items
 from git_p4son.log import Log, _truncate_to_terminal_width, log, plural
 from git_p4son.events import Event
 from git_p4son.render import FileLog, TerminalRenderer
@@ -152,6 +154,79 @@ class TestResult(unittest.TestCase):
                 [result] = [record for record in records
                             if record['kind'] == 'result']
                 self.assertEqual(result['lines'], ['1. First', '2. Second'])
+
+
+class TestTreeOutput(unittest.TestCase):
+    """The tree: the root's steps at the left edge, headed # to ###, each block set apart by a blank line."""
+
+    def test_a_run_of_nested_steps(self):
+        def previewing():
+            log.info('p4 sync -n')
+            return ok('1 file')
+
+        def checking():
+            log.info('git status')
+            return ok('Clean')
+
+        def pass_1():
+            run_job('Previewing', previewing)
+            return ok('Synced 1 file')
+
+        def command():
+            run_job('Checking', checking)
+            run_job('Pass 1', pass_1)
+            return ok('Synced')
+
+        def root():
+            run_job('Finding workspace', lambda: ok('/ws'))
+            run_job('Demo', command)
+            return ok('')
+        self.addCleanup(log.set_output, 'text')
+        log.set_output('tree')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            run_job('git p4son demo', root, root=True)
+        self.assertEqual(out.getvalue(), (
+            '# git p4son demo\n'
+            '\n## Finding workspace\n[ok] /ws\n'
+            '\n## Demo\n'
+            '  ### Checking\n  git status\n  [ok] Clean\n'
+            '\n  ### Pass 1\n'
+            '    ### Previewing\n    p4 sync -n\n    [ok] 1 file\n'
+            '\n  [ok] Synced 1 file\n'
+            '\n[ok] Synced\n'
+            '\n# git p4son demo done\n[ok] Synced\n'))
+
+    def test_what_a_step_shows_after_another_ran_is_apart_from_it(self):
+        def command():
+            run_job('Checking', lambda: ok('Clean'))
+            show(Items('Shown', ['a.txt']))
+            return ok('Done')
+
+        def root():
+            run_job('Demo', command)
+            return ok('')
+        self.addCleanup(log.set_output, 'text')
+        log.set_output('tree')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            run_job('git p4son demo', root, root=True)
+        self.assertIn(
+            '\n  ### Checking\n  [ok] Clean\n\nShown:\n  a.txt\n[ok] Done\n', out.getvalue())
+
+    def test_a_step_that_ran_others_fails_apart_from_them(self):
+        def command():
+            run_job('Checking', lambda: ok('Clean'))
+            raise CommandError('Stopped')
+
+        def root():
+            run_job('Demo', command)
+            return ok('')
+        self.addCleanup(log.set_output, 'text')
+        log.set_output('tree')
+        with contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(CommandError):
+            run_job('git p4son demo', root, root=True)
+        self.assertTrue(out.getvalue().endswith(
+            '\n## Demo\n  ### Checking\n  [ok] Clean\n\n[failed] Stopped\n'), out.getvalue())
 
 
 class TestFileLog(unittest.TestCase):

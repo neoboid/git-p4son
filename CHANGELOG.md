@@ -2,19 +2,18 @@
 
 ## Unreleased
 
-- On Windows a Ctrl-Break stops git-p4son as a Ctrl-C does, so a sync it interrupts keeps its progress to resume
-- A Ctrl-C while p4 runs is reported as an interruption, where now and then it was "release unlocked lock"
-- `update` on jj refuses a changelist whose base bookmark was deleted and takes a new one with `-b`, as on git
-- `init` writes its run to a log file in `.git-p4son/logs` too, once it has set the workspace up
-- `jj` completion finds a git-p4son alias whose name isn't plain letters and digits, such as `p4.son` or `åp`
-- Output sent to a pipe or a file is UTF-8, so a commit subject with an emoji no longer fails on Windows
-- PowerShell completion reads git-p4son's candidates as UTF-8, so a branch named outside ASCII completes as itself
-- `--output tree` shows the steps nested, `--output json` writes JSON lines for agents; `core.output` sets the default
-- `--output json` writes a command's result, such as `list-changes`' list, as a `result` event, so every line is JSON
-- Each run writes its steps and commands to a log file in `.git-p4son/logs`, unless `core.log` is false
-- `init` takes its settings as options, such as `--depot-root` and `--writable`, and their defaults without asking;
+## 0.16.0
+
+- `--output tree` shows the steps nested, `--output json` as JSON lines for agents; `core.output` sets the default
+- Each run writes its steps and commands to a log file in `.git-p4son/logs`
+- A run ends with a report of its result and warnings, and a failure is reported once, at the step it stopped
+- `init` takes its settings as options, such as `--depot-root` and `--jj`, and their defaults without asking;
   `--interactive` asks
-- A run ends with a report of its result and warnings, and a failure is reported once, with the step it stopped at
+- On Windows, Ctrl-Break stops a run as Ctrl-C does, so an interrupted sync can be resumed
+- A Ctrl-C while p4 runs no longer fails with "release unlocked lock"
+- Output to a pipe or a file is UTF-8, so an emoji in a commit subject no longer fails on Windows
+- Completion handles PowerShell branch names outside ASCII and jj aliases such as `p4.son`
+- With jj, `update` refuses a changelist whose base bookmark was deleted, as on git
 
 ## 0.15.2
 

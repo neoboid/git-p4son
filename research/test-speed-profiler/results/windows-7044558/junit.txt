@@ -1,0 +1,66 @@
+2135 tests run, 3820 s summed
+
+## By backend
+  2626.9 s  68.8%    425  jj
+  1193.3 s  31.2%   1710  git and other
+
+## By file
+  1513.0 s  39.6%    358  tests.test_sync
+   850.4 s  22.3%    154  tests.test_jj
+   545.6 s  14.3%    149  tests.test_update
+   333.2 s   8.7%    131  tests.test_new
+   217.6 s   5.7%     36  tests.test_renames
+    75.4 s   2.0%     16  tests.test_catch_up
+    60.4 s   1.6%     36  tests.test_cherry_pick
+    60.2 s   1.6%    135  tests.test_git
+    36.3 s   1.0%     50  tests.test_git_backend
+    26.4 s   0.7%     93  tests.test_init
+    22.5 s   0.6%      7  tests.test_completion_scripts
+    22.0 s   0.6%     48  tests.test_alias
+    20.9 s   0.5%     19  tests.test_per_commit
+     7.4 s   0.2%     50  tests.test_review_tools
+     6.3 s   0.2%     97  tests.test_cli
+     3.7 s   0.1%     40  tests.test_common
+     3.4 s   0.1%     23  tests.test_writable
+     2.8 s   0.1%      3  tests.test_isolation
+     2.6 s   0.1%     14  tests.test_command_lock
+     2.4 s   0.1%      4  tests.test_list_changes
+     1.5 s   0.0%     73  tests.test_complete
+     1.2 s   0.0%     49  tests.test_sync_merge
+     1.0 s   0.0%     23  tests.test_sync_targets
+     0.8 s   0.0%     37  tests.test_config
+     0.7 s   0.0%     34  tests.test_log
+     0.7 s   0.0%     17  tests.test_hooks
+     0.5 s   0.0%     87  tests.test_changelist_store
+     0.5 s   0.0%     42  tests.test_sync_split_users
+     0.2 s   0.0%     70  tests.test_lib
+     0.1 s   0.0%    121  tests.test_perforce
+     0.1 s   0.0%     19  tests.test_sync_progress
+     0.1 s   0.0%     10  tests.test_skill
+     0.1 s   0.0%     20  tests.test_processes
+     0.0 s   0.0%     10  tests.test_jobs
+     0.0 s   0.0%     13  tests.test_depot
+     0.0 s   0.0%     13  tests.test_questions
+     0.0 s   0.0%     16  tests.test_description
+     0.0 s   0.0%      8  tests.test_prompt
+     0.0 s   0.0%      7  tests.test_toml_writer
+     0.0 s   0.0%      3  tests.test_words
+
+## Twins: 254 pairs, git 608 s, jj 1752 s (2.9x)
+
+## Slowest tests
+  22.7 s  TestNewOnAnOldSyncOnJj::test_a_base_below_the_sync_tip_is_refused
+  20.6 s  TestJjDryRun::test_a_dry_run_leaves_jj_as_it_was
+  20.1 s  TestJjCatchUp::test_the_catch_up_change_goes_in_after_the_working_change_itself
+  19.6 s  TestSyncResumeOnJj::test_the_files_a_catch_up_pass_changed_are_resumed_with_the_pass_after_it
+  19.0 s  TestJjCatchUp::test_the_catch_up_change_goes_in_before_the_new_ones
+  18.4 s  TestJjDryRun::test_a_dry_run_refuses_files_jj_has_not_snapshotted
+  18.3 s  TestUpdateBaseBelowTheSyncTipOnJj::test_a_recorded_base_left_below_the_sync_tip_is_refused
+  17.9 s  TestSyncAbortOnJj::test_an_abort_after_a_catch_up_pass_puts_back_the_cherry_picks_it_took_back
+  17.2 s  TestWhileInterruptedOnJj::test_sync_refuses_the_options_that_change_the_plan
+  16.9 s  TestJjSyncFromAnywhere::test_changes_unwound_by_two_resumes_of_one_sync_are_all_named_once_and_kept
+  16.8 s  TestUpdateIncludedOnJj::test_a_base_other_than_the_recorded_one_is_refused
+  16.1 s  TestJjChangeBase::test_a_deleted_base_bookmark_refuses_update_until_b_names_a_new_base
+  15.6 s  TestSyncIntersyncOnJj::test_a_second_edit_after_a_second_interruption_is_merged_in_order
+  15.0 s  TestJjDryRun::test_a_dry_run_refuses_git_changes_jj_has_not_imported
+  15.0 s  TestUpdateIncludedOnJj::test_a_retry_after_a_new_commit_appends_only_that_one

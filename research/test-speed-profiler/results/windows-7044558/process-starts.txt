@@ -1,0 +1,3 @@
+git --version: median 37.8 ms, min 36.2, max 48.6
+jj --version: median 54.0 ms, min 52.8, max 57.0
+-c pass: median 79.2 ms, min 77.8, max 87.0

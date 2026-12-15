@@ -1,0 +1,162 @@
+30335 spawns, 3955 s in all (summed over workers)
+
+## By program
+  2461.2 s  62.2%   22513  git
+  1446.5 s  36.6%    7646  jj
+    24.9 s   0.6%     137  python
+    20.8 s   0.5%      21  pwsh
+     1.0 s   0.0%       2  powershell
+     0.4 s   0.0%      16  ver
+
+## By side
+  3338.8 s  84.4%   26401  git_p4son
+   616.0 s  15.6%    3934  tests
+
+## By test backend
+  2712.2 s  68.6%   19539  jj tests
+  1242.7 s  31.4%   10796  git tests
+
+## By test file
+  1576.6 s  39.9%   13055  tests/test_sync.py
+   871.7 s  22.0%    5757  tests/test_jj.py
+   564.0 s  14.3%    4265  tests/test_update.py
+   342.5 s   8.7%    2645  tests/test_new.py
+   230.4 s   5.8%    1731  tests/test_renames.py
+    80.1 s   2.0%     663  tests/test_catch_up.py
+    67.8 s   1.7%     590  tests/test_cherry_pick.py
+    63.5 s   1.6%     488  tests/test_git.py
+    34.6 s   0.9%     310  tests/test_git_backend.py
+    27.7 s   0.7%     188  tests/test_init.py
+    22.3 s   0.6%     203  tests/test_per_commit.py
+    20.8 s   0.5%      21  tests/test_completion_scripts.py
+    19.1 s   0.5%     146  tests/test_alias.py
+     6.6 s   0.2%      55  tests/test_review_tools.py
+     5.1 s   0.1%      46  tests/test_cli.py
+
+## By command
+   461.0 s  11.7%    2298  jj never <sha> log
+   196.4 s   5.0%     746  jj never log @
+   188.2 s   4.8%    1858  git rev-parse HEAD
+   140.7 s   3.6%     711  jj never <sha> bookmark
+   131.3 s   3.3%     677  jj never @ op
+   131.2 s   3.3%     670  jj never @ sparse
+   130.7 s   3.3%    1265  git log <sha>..<sha>
+   103.9 s   2.6%     407  jj never status
+   102.9 s   2.6%     727  git add
+   100.5 s   2.5%     964  git merge-base <sha> <sha>
+    99.2 s   2.5%     975  git ls-files
+    86.7 s   2.2%     814  git read-tree <sha>
+    78.6 s   2.0%     792  git config ^core\.autocrlf$
+    68.2 s   1.7%     648  git log <sha>..HEAD
+    67.6 s   1.7%     680  git rev-parse
+    63.2 s   1.6%     623  git for-each-ref refs/heads/main
+    61.6 s   1.6%     549  git status
+    60.5 s   1.5%     580  git log <sha>
+    56.9 s   1.4%     535  git core.autocrlf=true diff <sha>
+    51.1 s   1.3%     499  git symbolic-ref HEAD
+    50.0 s   1.3%     489  git cat-file
+    49.4 s   1.2%     481  git rev-list <sha>
+    45.0 s   1.1%     677  jj never <sha> config
+    44.9 s   1.1%     680  jj
+    44.7 s   1.1%     432  git ls-tree <sha>
+    44.6 s   1.1%     426  git diff-tree <sha>
+    37.8 s   1.0%     365  git diff
+    36.7 s   0.9%     355  git rev-parse <sha>^{commit}
+    31.9 s   0.8%     198  git add .
+    30.5 s   0.8%     203  git commit git-p4son: p4 sync //myclient/...@101
+    30.1 s   0.8%     289  git diff <sha>...<sha>
+    29.4 s   0.7%     273  git diff <sha>...HEAD
+    26.9 s   0.7%     251  git log <sha> <sha>
+    26.8 s   0.7%     251  git update-ref HEAD <sha>
+    26.2 s   0.7%     253  git ls-tree HEAD
+    25.4 s   0.6%     214  git switch feature
+    25.3 s   0.6%     253  git check-ignore
+    25.0 s   0.6%     245  git core.ignorecase=false ls-files
+    24.6 s   0.6%     246  git config core.ignorecase
+    23.1 s   0.6%      68  jj never git init
+
+## By caller (innermost git_p4son frame past the run helpers)
+   908.7 s  23.0%    5031  git_p4son/jj.py:_run
+   337.6 s   8.5%    2481  tests/helpers.py:git
+   316.8 s   8.0%    1215  git_p4son/jj.py:_run_live
+   173.7 s   4.4%     691  tests/helpers.py:run_jj
+   171.8 s   4.3%    1697  git_p4son/git.py:get_head_commit
+   112.6 s   2.8%    1078  git_p4son/git.py:is_ancestor
+    99.2 s   2.5%     965  git_p4son/git.py:files_changed_outside_syncs
+    96.0 s   2.4%     920  git_p4son/git.py:get_commits_since
+    93.6 s   2.4%     891  git_p4son/git.py:get_changed_files
+    86.6 s   2.2%     841  git_p4son/git.py:list_tracked_files
+    82.4 s   2.1%     773  git_p4son/git.py:_index_from
+    78.6 s   2.0%     792  git_p4son/git.py:get_autocrlf
+    77.8 s   2.0%     754  git_p4son/git.py:resolve_commit
+    75.7 s   1.9%     735  git_p4son/git.py:_last_sync_commit
+    75.6 s   1.9%     730  git_p4son/git.py:sync_state
+    74.8 s   1.9%     706  git_p4son/git.py:get_local_changes
+    72.4 s   1.8%     714  git_p4son/git.py:branch_exists
+    69.0 s   1.7%     635  tests/helpers.py:init_git_repo
+    66.8 s   1.7%     670  git_p4son/jj.py:_validate_workspace
+    59.5 s   1.5%     530  git_p4son/git.py:get_dirty_files
+    58.9 s   1.5%     577  git_p4son/git.py:get_untracked_files
+    55.9 s   1.4%     359  git_p4son/git.py:commit
+    53.5 s   1.4%     359  git_p4son/git.py:add_all_files
+    51.1 s   1.3%     499  git_p4son/git.py:get_current_branch
+    49.8 s   1.3%     490  git_p4son/git.py:_ignored_untracked
+    44.9 s   1.1%     680  git_p4son/jj.py:_version
+    44.6 s   1.1%     426  git_p4son/git.py:added_files
+    37.5 s   0.9%     362  git_p4son/git.py:get_staged_files
+    33.1 s   0.8%     308  git_p4son/git.py:author_dates
+    27.5 s   0.7%     270  git_p4son/git.py:get_blob_oids
+    26.3 s   0.7%     240  git_p4son/git.py:commit_files
+    26.1 s   0.7%     261  git_p4son/git.py:ignored_files
+    24.6 s   0.6%     246  git_p4son/git.py:case_only_ignored
+    22.5 s   0.6%     219  git_p4son/git.py:get_files_at_commits
+    20.8 s   0.5%      21  tests/test_completion_scripts.py:run_shell
+    20.3 s   0.5%     193  git_p4son/jj.py:detach_head
+    19.0 s   0.5%     146  git_p4son/git.py:switch_detached
+    18.0 s   0.5%     162  git_p4son/jj.py:move_bookmark
+    17.5 s   0.4%     165  git_p4son/git.py:merges_above
+    15.7 s   0.4%     150  git_p4son/git.py:merge_file
+
+## Repeated identical calls within one test (extra calls, all tests)
+   1184  git rev-parse HEAD
+    389  git config -z --get-regexp ^core\.autocrlf$
+    279  jj --version
+    278  jj --no-pager --color never --ignore-working-copy --at-op @ op log -n 1 --no-graph -T id
+    275  git rev-parse --absolute-git-dir
+    275  jj --no-pager --color never --ignore-working-copy --at-op @ sparse list
+    225  jj --no-pager --color never log -r @ --no-graph -T commit_id
+    218  git for-each-ref --format=%(refname) refs/heads/main
+    212  git read-tree <sha>
+    211  git log --format=%H %s --no-decorate --reverse --no-merges <sha>..HEAD
+    185  git ls-files --others --exclude-standard -z
+    178  git log --format=%H %s --no-decorate --reverse --no-merges <sha>..<sha>
+    165  git symbolic-ref -q HEAD
+    149  git diff --name-status -M -z <sha>...HEAD
+    141  git merge-base --is-ancestor <sha> <sha>
+    135  git rev-parse --verify --quiet <sha>^{commit}
+    135  git rev-list -E --grep=^git-p4son: p4 sync //.*@=?[0-9]+$ <sha> --
+    135  git log -z --format= --name-only --no-renames --invert-grep -E --grep=^git-p4son: p4 sync //.*@=?[0-9]+$ <sha>
+    120  git status --porcelain -z
+    118  jj --no-pager --color never --ignore-working-copy --at-op <sha> log -r present(@) --no-graph -T json(self) ++ 
+    117  jj --no-pager --color never --ignore-working-copy --at-op <sha> bookmark list -T json(self) ++ "\n"
+    117  jj --no-pager --color never --ignore-working-copy --at-op <sha> config get working-copy.eol-conversion
+    112  git cat-file --batch-check
+    111  jj --no-pager --color never --ignore-working-copy --at-op <sha> log -r present(<sha>) --no-graph -T json(self)
+    109  git cat-file --batch
+
+## Tests: 1104; spawns per test median 18
+  24.1 s   170  tests/test_new.py::TestNewOnAnOldSyncOnJj::test_a_base_below_the_sync_tip_is_refused (call)
+  22.0 s   160  tests/test_sync.py::TestSyncAbortOnJj::test_an_abort_after_a_catch_up_pass_puts_back_the_cherry_picks_it_took_back (call)
+  21.9 s   151  tests/test_jj.py::TestJjDryRun::test_a_dry_run_leaves_jj_as_it_was (call)
+  21.5 s   141  tests/test_jj.py::TestJjCatchUp::test_the_catch_up_change_goes_in_after_the_working_change_itself (call)
+  20.7 s   154  tests/test_sync.py::TestSyncResumeOnJj::test_the_files_a_catch_up_pass_changed_are_resumed_with_the_pass_after_it (call)
+  20.6 s   145  tests/test_jj.py::TestJjCatchUp::test_the_catch_up_change_goes_in_before_the_new_ones (call)
+  20.1 s   135  tests/test_jj.py::TestJjDryRun::test_a_dry_run_refuses_files_jj_has_not_snapshotted (call)
+  20.0 s   143  tests/test_update.py::TestUpdateBaseBelowTheSyncTipOnJj::test_a_recorded_base_left_below_the_sync_tip_is_refused (call)
+  18.4 s   139  tests/test_jj.py::TestJjSyncFromAnywhere::test_changes_unwound_by_two_resumes_of_one_sync_are_all_named_once_and_kept (call)
+  18.1 s   123  tests/test_update.py::TestUpdateIncludedOnJj::test_a_base_other_than_the_recorded_one_is_refused (call)
+  17.8 s   132  tests/test_sync.py::TestWhileInterruptedOnJj::test_sync_refuses_the_options_that_change_the_plan (call)
+  17.1 s   132  tests/test_sync.py::TestSyncIntersyncOnJj::test_a_second_edit_after_a_second_interruption_is_merged_in_order (call)
+  16.7 s   102  tests/test_jj.py::TestJjDryRun::test_a_dry_run_refuses_git_changes_jj_has_not_imported (call)
+  16.2 s   114  tests/test_update.py::TestUpdateIncludedOnJj::test_a_retry_after_a_new_commit_appends_only_that_one (call)
+  16.1 s   115  tests/test_sync.py::TestSyncAbortOnJj::test_an_abort_puts_back_files_cherry_picked_before_the_sync_with_their_local_changes (call)

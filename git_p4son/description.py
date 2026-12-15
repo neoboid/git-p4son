@@ -90,6 +90,13 @@ class Description:
         if keyword not in self.keywords:
             self.keywords.append(keyword)
 
+    def add_review_keyword(self) -> bool:
+        """End the description with Swarm's #review unless it has a review keyword; returns whether it added one."""
+        if self.keywords:
+            return False
+        self.add_keyword('#review')
+        return True
+
     def merge_commits(self, subjects: list[str]) -> None:
         """Replace the listed commits the subjects cover and append the subjects after the others."""
         # Counted, not a set, so repeated subjects replace one-for-one.

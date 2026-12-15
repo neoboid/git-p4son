@@ -86,8 +86,8 @@ def create_changelist(message: str, base_branch: str, workspace_dir: str, dry_ru
         commits=get_commit_subjects_since(base_branch, workspace_dir, revision)
         if commit_list else [])
     description.set_message(message)
-    if review and not description.keywords:
-        description.add_keyword('#review')
+    if review:
+        description.add_review_keyword()
     description_lines = description.format()
 
     if dry_run:
@@ -95,6 +95,21 @@ def create_changelist(message: str, base_branch: str, workspace_dir: str, dry_ru
         return DRY_RUN_CHANGELIST
 
     return p4_create_changelist(description_lines, workspace_dir)
+
+
+def has_review_keyword(changelist: str, workspace_dir: str) -> bool:
+    """Whether the changelist's description has a Swarm review keyword on a line of its own."""
+    spec_text = get_changelist_spec(changelist, workspace_dir)
+    return bool(Description.parse(extract_description_lines(spec_text)).keywords)
+
+
+def add_review_keyword(changelist: str, workspace_dir: str) -> None:
+    """End the changelist's description with #review, for Swarm, unless it has a review keyword."""
+    spec_text = get_changelist_spec(changelist, workspace_dir)
+    description = Description.parse(extract_description_lines(spec_text))
+    if description.add_review_keyword():
+        save_changelist_spec(replace_description_in_spec(
+            spec_text, description.format()), workspace_dir)
 
 
 def update_changelist(changelist_nr: str, base_branch: str, workspace_dir: str, dry_run: bool,

@@ -9,6 +9,8 @@ from git_p4son.common import CommandError, RunError
 from git_p4son.git import LocalChanges
 from git_p4son.jobs import failure_report
 from git_p4son.lib import (
+    add_review_keyword,
+    has_review_keyword,
     create_changelist,
     DRY_RUN_CHANGELIST,
     include_changes_in_changelist,
@@ -337,6 +339,29 @@ class TestUpdateChangelistReviewKeyword(unittest.TestCase):
             '\tOld title', '\tSee #review notes')
         description = self._update(mocks, spec, [], commit_list=False)
         self.assertTrue(description.startswith('\tSee #review notes\n'))
+
+
+@mock.patch('git_p4son.perforce.run')
+@mock.patch('git_p4son.lib.get_changelist_spec')
+class TestAddReviewKeyword(unittest.TestCase):
+    def test_adds_review_at_the_end(self, mock_get_spec, mock_run):
+        mock_get_spec.return_value = SAMPLE_SPEC
+        mock_run.return_value = make_run_result(
+            stdout=['Change 12345 updated.'])
+        add_review_keyword('12345', '/ws')
+        spec_input = mock_run.call_args.kwargs['input']
+        self.assertIn('\t2. Fix redirect\n\t\n\t#review\n', spec_input)
+
+    def test_has_review_keyword(self, mock_get_spec, mock_run):
+        for spec, has in ((SAMPLE_SPEC, False), (SPEC_NO_LIST_WITH_KEYWORD, True)):
+            with self.subTest(has=has):
+                mock_get_spec.return_value = spec
+                self.assertEqual(has_review_keyword('12345', '/ws'), has)
+
+    def test_a_description_with_a_keyword_is_left_alone(self, mock_get_spec, mock_run):
+        mock_get_spec.return_value = SPEC_NO_LIST_WITH_KEYWORD
+        add_review_keyword('12345', '/ws')
+        mock_run.assert_not_called()
 
 
 class TestOpenChecks(unittest.TestCase):

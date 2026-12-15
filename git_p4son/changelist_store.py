@@ -311,6 +311,19 @@ def set_per_commit(changelist: str, per_commit: bool, workspace_dir: str) -> Non
                 per_commit=per_commit), workspace_dir)
 
 
+def record_review_tool(changelist: str, tool: str, workspace_dir: str) -> None:
+    """Record tool in every alias of changelist as the tool of a review it hasn't run for yet."""
+    for name, alias in _records(workspace_dir).items():
+        if alias.changelist == changelist:
+            _write_alias(name, alias._replace(
+                review_tool=tool, review_started=False), workspace_dir)
+
+
+def has_alias(changelist: str, workspace_dir: str) -> bool:
+    """Whether an alias in the store records changelist."""
+    return changelist in _listed_new(workspace_dir).values()
+
+
 def mark_review_started(name: str, workspace_dir: str) -> None:
     """Record that the review tool has run for the CL of alias name."""
     path, _ = _alias_paths(name, workspace_dir)

@@ -708,8 +708,8 @@ changing anything, `update` refuses a changelist that isn't pending, yours and o
 
 ```sh
 git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRANCH] [--dry-run]
-                 [--no-commit-list] [--no-edit] [--shelve | --no-shelve] [--per-commit | --no-per-commit]
-                 [--ignore-out-of-date]
+                 [--no-commit-list] [--no-edit] [--review] [--review-tool NAME] [--shelve | --no-shelve]
+                 [--per-commit | --no-per-commit] [--ignore-out-of-date]
 ```
 
 **Arguments:**
@@ -729,6 +729,15 @@ git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRA
   touched at all
 - `--no-edit`: Skip opening changed files for edit in Perforce. With a record, the new commits are then neither
   appended nor counted, so the next update that opens files includes them
+- `--review`: Make a changelist that isn't a review yet one, with the default [review tool](#review-tools), and
+  shelve it, as `new --review` does: for Swarm, `#review` is added to the description unless it has a review keyword;
+  any other tool is recorded in the changelist's alias, which it needs, and run with its `new` arguments after the
+  shelve. A changelist that is a review already, as its alias records or, for Swarm, a review keyword in its
+  description says, is shelved, as with `--shelve`. The review is set up once the update's checks pass, so a refused
+  update changes nothing. Refuses `--no-shelve`
+- `--review-tool NAME`: Like `--review`, with this review tool instead of the default one: `swarm`, or a
+  `[review-tool.NAME]` in `.git-p4son/config.toml`. Refused for a review in another tool; move it with
+  [`review-tool set`](#review-tool-command)
 - `--shelve`, `--no-shelve`: Re-shelve the changelist after updating, or not. By default `update` shelves a
   changelist that has a shelf, as its alias's record shows, made by `new --shelve`, `new --review` or an earlier
   `update --shelve`, unless `--no-edit`. A changelist no alias records is shelved only with `--shelve`. For a review
@@ -745,6 +754,7 @@ git p4son update              # fold the new commits into the changelist, and re
 git p4son update --shelve     # update and shelve, a shelf per new commit unless the alias says otherwise
 git p4son update --no-shelve  # update a shelved changelist without shelving, such as to build and test first
 git p4son update --shelve --no-per-commit   # one shelf for the new commits, and for later updates too
+git p4son update --review     # put a changelist made without --review up for review
 git p4son update 12345
 git p4son update -F description.txt   # replace the message, e.g. after review feedback
 git p4son update 12345 -b HEAD~2 --shelve   # no record: a shelf for each of the last two commits
@@ -1303,9 +1313,9 @@ stops the command with an error naming the setting, so a typo is never silently 
 
 ## Review Tools
 
-`new --review` and `review` create a review in Swarm by default: the description gets a `#review` keyword, and Swarm
-picks up each shelf. A team that reviews with another tool, one that has to be run to post each shelf, configures the
-tool's command line under a name of its choosing in `.git-p4son/config.toml`:
+`new --review`, `review` and `update --review` create a review in Swarm by default: the description gets a `#review`
+keyword, and Swarm picks up each shelf. A team that reviews with another tool, one that has to be run to post each
+shelf, configures the tool's command line under a name of its choosing in `.git-p4son/config.toml`:
 
 ```toml
 [review-tool]

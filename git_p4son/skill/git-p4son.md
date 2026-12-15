@@ -17,8 +17,8 @@ Run commands from anywhere inside the workspace as `git p4son <command>`. Use `-
   user.
 - **Only touch Perforce when asked.** Run `sync`, `cherry-pick`, `new`, `update` and `review` only when the user asks
   for exactly that. Otherwise draft the commits and the CL description, and let the user drive Perforce. Reviews and
-  shelves (`review`, `new --review`, `--shelve`, and `update` of a CL that has a shelf) are seen by reviewers in
-  Swarm, or the workspace's review tool.
+  shelves (`review`, `new --review`, `update --review`, `--shelve`, and `update` of a CL that has a shelf) are seen
+  by reviewers in Swarm, or the workspace's review tool.
   Read-only commands are always fine: `alias list`, `alias show`, `list-changes`, `review-tool list` and `review-tool
   show`, `review-tool`, `writable` and `sync-split-users` without an action, and any command with `--dry-run`.
 - **Let git-p4son talk to Perforce.** Don't run `p4 sync`, `p4 edit`, `p4 add`, `p4 delete`, `p4 revert`, `p4 shelve`
@@ -254,6 +254,10 @@ To create a CL without the per-commit steps, use `new` without shelving, or with
 git p4son new -F /tmp/my-feature.txt -b main            # CL with all files changed since main, not shelved
 git p4son new -F /tmp/my-feature.txt -b main --review --no-per-commit   # one shelf, and a Swarm review
 ```
+
+To put a CL made without `--review` up for review later, run `git p4son update --review` on it: it adds the
+`#review` keyword for Swarm, or records another review tool in the alias, and shelves the CL, once per commit unless
+it was made with `--no-per-commit`.
 
 ## Updating a CL after feedback
 

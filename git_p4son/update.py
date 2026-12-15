@@ -4,17 +4,19 @@ import argparse
 import shlex
 from dataclasses import dataclass, replace
 
-from .changelist_store import Record, Review, find_per_commit, find_record, find_review, load_changelist_alias, \
-    set_per_commit, update_record
+from .changelist_store import Record, Review, find_per_commit, find_record, find_review, has_alias, \
+    load_changelist_alias, record_review_tool, set_per_commit, update_record
 from .common import CommandError
 from .git import get_commits_since, get_head_subject, resolve_commit
 from .included import Plan, catch_up_subject, included_count, plan_update, resolve_recorded_base
-from .lib import check_at_latest_revision, check_own_pending, edit_and_shelve, update_changelist
+from .lib import add_review_keyword, check_at_latest_revision, check_own_pending, edit_and_shelve, has_review_keyword, \
+    update_changelist
 from .jobs import Job, Result, job, ok, warn, workspace
 from .log import log, plural
 from .words import command
 from .per_commit import PerCommitJob, StepJob, message_args
-from .review_tools import push_review, review_tool_config, runs_command, shelf_delay
+from .review_tools import SWARM, push_review, review_tool_config, review_tool_to_record, runs_command, \
+    shelf_delay
 
 
 def _shelf_delay(review: Review | None) -> int | None:
@@ -54,6 +56,9 @@ class UpdateJob(Job[None]):
     no_commit_list: bool = False
     no_edit: bool = False
     shelve: bool | None = None
+    # --review, which --review-tool sets too.
+    review: bool = False
+    review_tool: str | None = None
     ignore_out_of_date: bool = False
     per_commit: bool | None = None
     # An update a per-commit run starts for one of its commits, which leaves the run's checks to the run.
@@ -65,7 +70,8 @@ class UpdateJob(Job[None]):
         return cls(args.changelist, args.base_branch,
                    getattr(
                        args, 'base_given', None), args.message, args.file, args.no_commit_list, args.no_edit,
-                   args.shelve, args.ignore_out_of_date, args.per_commit, dry_run=args.dry_run)
+                   args.shelve, args.review or args.review_tool is not None, args.review_tool,
+                   args.ignore_out_of_date, args.per_commit, dry_run=args.dry_run)
 
     @property
     def title(self) -> str:
@@ -84,7 +90,7 @@ class UpdateJob(Job[None]):
         """The update a per-commit run starts for each commit, with its base and message."""
         return lambda number, base, message: replace(
             self, changelist=changelist, base_branch=base, base_given=base, message=message, message_file=None,
-            per_commit_step=True, dry_run=False)
+            review=False, review_tool=None, per_commit_step=True, dry_run=False)
 
     def command_line(self, changelist: str) -> list[str]:
         """The update for every commit, as a command line, for the hints that resume or rerun it."""
@@ -105,15 +111,23 @@ class UpdateJob(Job[None]):
             if self.per_commit is not None and not self.dry_run:
                 set_per_commit(changelist, self.per_commit, workspace_dir)
         found = find_record(changelist, workspace_dir)
-        if self.shelve is not None:
-            return self._update(changelist, found, by_default=False)
+        update, new_review = self, None
+        if self.review:
+            if self.shelve is False:
+                raise CommandError(
+                    '--review shelves the changelist. Leave out --no-shelve.')
+            new_review = choose_review_tool(changelist, self.review_tool)
+            update = replace(self, shelve=True)
+        if update.shelve is not None:
+            return update._update(changelist, found, by_default=False, new_review=new_review)
         # A CL that has a shelf is shelved again, as the record knows: --no-edit changes only the description.
         shelved = found is not None and found[1].base_commit != '' and not self.no_edit
         return replace(self, shelve=shelved)._update(changelist, found, by_default=shelved)
 
-    def _update(self, changelist: str, found: tuple[str, Record] | None, by_default: bool) -> Result[None]:
+    def _update(self, changelist: str, found: tuple[str, Record] | None, by_default: bool,
+                new_review: str | None = None) -> Result[None]:
         """Update changelist, with its alias and record, if any, shelving as self.shelve says, by_default if it
-        shelves without being asked."""
+        shelves without being asked, and making it a review in new_review, if any, once the checks passed."""
         assert self.shelve is not None, 'run resolves it'
         workspace_dir, backend = workspace().dir, workspace().backend
         per_commit = self._shelves_per_commit(changelist)
@@ -132,6 +146,13 @@ class UpdateJob(Job[None]):
                     error.add_note(f'CL {changelist} has a shelf, so update shelves it. Pass --no-shelve to update '
                                    'it without shelving.')
                 raise
+
+        def set_up(review: Review | None) -> Review | None:
+            """The CL's review once new_review is set up, right before the first shelve."""
+            if new_review is None:
+                return review
+            set_up_review(changelist, new_review, self.dry_run)
+            return review if self.dry_run else find_review(changelist, workspace_dir)
 
         plan = None
         base_branch = self.base_branch
@@ -166,10 +187,12 @@ class UpdateJob(Job[None]):
                     plan = PlanJob(self, record, alias,
                                    changelist, given, revision)()
                 if plan.catch_up is not None and not per_commit and len(plan.subjects) > 1:
-                    self._shelve_twice(plan, plan.catch_up, changelist, review)
+                    self._shelve_twice(plan, plan.catch_up,
+                                       changelist, set_up(review))
                     return ok(f'Shelved CL {changelist} at the catch-up, then at the tip')
             base_branch = plan.start
         assert base_branch is not None
+        review = set_up(review)
 
         if per_commit:
             self._per_commit(changelist, base_branch, plan, review)()
@@ -227,6 +250,41 @@ class UpdateJob(Job[None]):
             # The record keeps the catch-up until it is included, so the same command finishes either step.
             error.add_note(f'After fixing the problem, run "{rerun}" again.')
             raise
+
+
+@job('Choosing the review tool')
+def choose_review_tool(changelist: str, tool_name: str | None) -> Result[str | None]:
+    """The tool to make changelist a review in: the one named, else the default; None for a CL that is a review
+    already, as an alias records or, for Swarm, a review keyword in its description says.
+
+    Raises CommandError for a tool it can't take, changing nothing."""
+    workspace_dir = workspace().dir
+    review = find_review(changelist, workspace_dir)
+    if review is not None:
+        if tool_name is not None and tool_name != review.tool:
+            raise CommandError(f'CL {changelist} is a review in {review.tool} already. To move it to {tool_name}, '
+                               f'run "{command()} review-tool set {tool_name} {review.alias}" first.')
+        return ok(f'A review in {review.tool} already', None)
+    if has_review_keyword(changelist, workspace_dir):
+        if tool_name not in (None, SWARM):
+            raise CommandError(f'CL {changelist} is a Swarm review already, as its description has a review keyword. '
+                               f'Leave out --review-tool {tool_name}.')
+        return ok(f'A review in {SWARM} already, by its description', None)
+    tool = review_tool_to_record(tool_name, workspace_dir, has_alias(changelist, workspace_dir),
+                                 f'Save CL {changelist} under one with "{command()} alias new {changelist}" first.')
+    return ok(tool, tool)
+
+
+@job('Setting up the review in {tool}')
+def set_up_review(changelist: str, tool: str, dry_run: bool) -> Result[None]:
+    """Make changelist a review in tool: Swarm's keyword in the description, and the tool in the CL's aliases."""
+    if dry_run:
+        return ok(f'Would make CL {changelist} a review in {tool}')
+    workspace_dir = workspace().dir
+    if tool == SWARM:
+        add_review_keyword(changelist, workspace_dir)
+    record_review_tool(changelist, tool, workspace_dir)
+    return ok(f'CL {changelist} is a review in {tool}', tool=tool)
 
 
 @job('Counting commits')

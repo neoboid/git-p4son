@@ -151,8 +151,13 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   (`UpdateJob.step`), with `shelf_delay` between them, each step without `-b`, so it opens files from the record's base
   commit too. A given `--per-commit` or `--no-per-commit` is recorded in every alias of the CL (`set_per_commit`).
   Without `--shelve` or `--no-shelve`, `update` shelves a CL whose record has a shelf (`base_commit`), unless
-  `--no-edit`, and its refusal of out-of-date files then names `--no-shelve`. Requires a clean git workspace unless
-  `--no-edit` is given.
+  `--no-edit`, and its refusal of out-of-date files then names `--no-shelve`. `--review` (or `--review-tool`) shelves,
+  first choosing the tool (`choose_review_tool`), which refuses what it can't take and finds a CL that is a review
+  already, by its alias or a Swarm keyword (`has_review_keyword`). Once the checks pass, right before the shelve,
+  `set_up_review` makes the CL a review: Swarm's keyword through `add_review_keyword`, and the tool recorded unstarted
+  in the CL's aliases (`record_review_tool`), which the shelve then runs with its `new` arguments, as `push_review` does
+  for a review whose tool hasn't run yet. Per-commit steps don't set it up again. Requires a clean
+  git workspace unless `--no-edit` is given.
 
 - **`included.py`** - The commits a changelist includes: `new_record` for `new`, and `plan_update`, which checks the
   included commits' identities (`Backend.commit_identities`), finds dropped ones, and works out where `update` starts

@@ -28,6 +28,7 @@ from git_p4son.common import CommandError, RunError, RunResult
 from git_p4son.config import config_path, ensure_config_dir, load_config
 from git_p4son.toml_writer import format_toml
 from git_p4son.jobs import Workspace, failure_report, in_workspace
+from git_p4son.events import Sink
 from git_p4son.log import log
 from git_p4son.git import EOL_FOR_AUTOCRLF, format_sync_subject, get_autocrlf
 from git_p4son.perforce import P4SyncPreviewFile
@@ -136,6 +137,13 @@ def cli_args(argv: list[str], **overrides: Any) -> argparse.Namespace:
                 mock.patch.object(GitBackend, '_is_branch', return_value=False), log.quiet():
             args.base_branch = args.backend.resolve_base(args.base_branch)
     return args
+
+
+def add_sink(test: unittest.TestCase, sink: Sink) -> None:
+    """Send the run's events to sink too, until test ends."""
+    log.tree.sinks.append(sink)
+    # set_output swaps the list, so remove from the one in use then.
+    test.addCleanup(lambda: log.tree.sinks.remove(sink))
 
 
 def start_patch(test: unittest.TestCase, target: str, **kwargs: Any) -> Any:

@@ -9,7 +9,7 @@ from git_p4son.events import Event
 from git_p4son.jobs import answer_given, ask, given_answers, job, ok
 from git_p4son.log import log
 from git_p4son.questions import Question, yes_no
-from tests.helpers import captured_output
+from tests.helpers import add_sink, captured_output
 
 _DEPOT = Question('depot-root', 'Select the depot path:', ('entire workspace', 'current directory', 'quit'),
                   'entire workspace', ('//ws/...', '//ws/sub/...', ''))
@@ -45,9 +45,7 @@ def asking(question):
 class TestAsk(unittest.TestCase):
     def setUp(self):
         self.events: list[Event] = []
-        sinks = log.tree.sinks
-        log.tree.sinks = [*sinks, self]
-        self.addCleanup(setattr, log.tree, 'sinks', sinks)
+        add_sink(self, self)
 
     def handle(self, event):
         self.events.append(event)
@@ -89,7 +87,6 @@ class TestAsk(unittest.TestCase):
     def test_json_output_asks_nothing_and_streams_the_question_for_an_agent(self):
         self.addCleanup(log.set_output, 'text')
         log.set_output('json')
-        log.tree.sinks.append(self)
         with mock.patch('builtins.input') as mock_input, captured_output() as out:
             self.assertIsNone(asking(_DEPOT))
         mock_input.assert_not_called()

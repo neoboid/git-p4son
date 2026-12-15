@@ -8,7 +8,7 @@ from git_p4son.events import Event, JobShapeError
 from git_p4son.jobs import attach, failure_report, job, ok, report, run_job, show, warn
 from git_p4son.report import Fact, Files, Items
 from git_p4son.log import log
-from tests.helpers import captured_output, start_patch
+from tests.helpers import add_sink, captured_output, start_patch
 
 
 @job('Inner')
@@ -29,9 +29,7 @@ def without_ids(stack):
 class TestFailures(unittest.TestCase):
     def setUp(self):
         self.events: list[Event] = []
-        sinks = log.tree.sinks
-        log.tree.sinks = [*sinks, self]
-        self.addCleanup(setattr, log.tree, 'sinks', sinks)
+        add_sink(self, self)
         strict = mock.patch.object(log.tree, 'strict', False)
         strict.start()
         self.addCleanup(strict.stop)

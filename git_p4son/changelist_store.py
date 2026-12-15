@@ -43,6 +43,8 @@ class _Alias(NamedTuple):
     record: Record | None
     review_tool: str | None = None
     review_started: bool = False
+    # One shelf per commit, or one for the whole change.
+    per_commit: bool = True
 
 
 RESERVED_KEYWORDS = frozenset({'last-synced', 'head', 'branch'})
@@ -149,7 +151,8 @@ def _read_alias_file(path: str, name: str) -> _Alias:
     valid = isinstance(change, str) and _CHANGE_ID_RE.fullmatch(change)
     review_tool = data.get('review_tool')
     return _Alias(str(changelist), change if valid else None, _read_record(data),
-                  review_tool if isinstance(review_tool, str) else None, data.get('review_started') is True)
+                  review_tool if isinstance(review_tool, str) else None,
+                  review_started=data.get('review_started') is True, per_commit=data.get('per_commit') is not False)
 
 
 def _read_old_alias(path: str, name: str) -> str:
@@ -194,6 +197,8 @@ def _write_alias(name: str, alias: _Alias, workspace_dir: str, remove_old: bool 
     if alias.review_tool is not None:
         data['review_tool'] = alias.review_tool
         data['review_started'] = alias.review_started
+    if not alias.per_commit:
+        data['per_commit'] = False
     with open(path, 'w', encoding='utf-8') as f:
         f.write(format_toml(data))
     if remove_old:
@@ -248,15 +253,15 @@ def check_alias_usable(name: str, workspace_dir: str, force: bool) -> None:
 
 def save_changelist_alias(name: str, changelist: str, workspace_dir: str, force: bool,
                           change: str | None = None, record: Record | None = None,
-                          review_tool: str | None = None) -> None:
+                          review_tool: str | None = None, per_commit: bool = True) -> None:
     """Save a changelist under an alias, moving the record of change to it; raise CommandError if not usable."""
     check_alias_usable(name, workspace_dir, force)
     if change is not None:
         for other, alias in _records(workspace_dir).items():
             if alias.change == change and other != name.lower():
                 _write_alias(other, alias._replace(change=None), workspace_dir)
-    _write_alias(name, _Alias(changelist, change,
-                 record, review_tool), workspace_dir)
+    _write_alias(name, _Alias(changelist, change, record,
+                 review_tool, per_commit=per_commit), workspace_dir)
 
 
 def find_record(changelist: str, workspace_dir: str) -> tuple[str, Record] | None:
@@ -291,6 +296,19 @@ def set_review_tool(name: str, tool: str, workspace_dir: str) -> None:
     """Record tool in alias name as the tool of a review that exists; raise CommandError if there is no alias."""
     _write_alias(name, _load_alias(name, workspace_dir)._replace(
         review_tool=tool, review_started=True), workspace_dir)
+
+
+def find_per_commit(changelist: str, workspace_dir: str) -> bool:
+    """Whether the CL is shelved once per commit: unless an alias of it records one shelf for the whole change."""
+    return all(alias.per_commit for alias in _records(workspace_dir).values() if alias.changelist == changelist)
+
+
+def set_per_commit(changelist: str, per_commit: bool, workspace_dir: str) -> None:
+    """Record in every alias of changelist whether it is shelved once per commit."""
+    for name, alias in _records(workspace_dir).items():
+        if alias.changelist == changelist and alias.per_commit != per_commit:
+            _write_alias(name, alias._replace(
+                per_commit=per_commit), workspace_dir)
 
 
 def mark_review_started(name: str, workspace_dir: str) -> None:

@@ -148,6 +148,64 @@ def run(command: list[str], cwd: str = '.', dry_run: bool = False,
         ) -> RunResult[bytes]: ...
 
 
+# PROTOTYPE: per-command cache of git reads.
+_PROTO_GIT = set(os.environ.get('PROTO_GIT', '').split(','))
+_REF_CACHE: dict[object, object] = {}
+_IMMUTABLE_CACHE: dict[object, object] = {}
+PROTO_STATS = {'refs': 0, 'immutable': 0}
+_HEX40 = re.compile(r'[0-9a-f]{40}(\.\.\.?[0-9a-f]{40})?')
+_REF_READS = [
+    ['git', 'rev-parse', 'HEAD'],
+    ['git', 'config', '-z', '--get-regexp', r'^core\.autocrlf$'],
+    ['git', 'rev-parse', '--absolute-git-dir'],
+    ['git', 'symbolic-ref', '-q', 'HEAD'],
+]
+
+
+def proto_clear() -> None:
+    _REF_CACHE.clear()
+    _IMMUTABLE_CACHE.clear()
+
+
+def _proto_kind(command: list[str]) -> str | None:
+    if not command or command[0] != 'git' or len(command) < 2:
+        return None
+    if command in _REF_READS or command[1] == 'for-each-ref' or command[1:4] == ['rev-parse', '--verify', '--quiet']:
+        return 'refs'
+    if command[1] in ('log', 'merge-base', 'ls-tree', 'rev-list', 'diff'):
+        revs = []
+        for arg in command[2:]:
+            if arg == '--':
+                break
+            if not arg.startswith('-'):
+                revs.append(arg)
+        if revs and all(_HEX40.fullmatch(r) for r in revs):
+            return 'immutable'
+    return None
+
+
+_GIT_READS = {'rev-parse', 'log', 'diff', 'ls-files', 'ls-tree', 'cat-file', 'status', 'for-each-ref', 'merge-base',
+              'rev-list', 'show', 'check-ignore', 'diff-index', 'diff-tree', 'var', 'version', '--version'}
+
+
+def _proto_writes(command: list[str]) -> bool:
+    if 'narrow' not in _PROTO_GIT:
+        return True
+    if command[0] == 'jj':
+        return '--ignore-working-copy' not in command
+    words = [w for w in command[1:] if not w.startswith('-')]
+    # git -c key=value sub ...
+    i = 1
+    while i < len(command) and command[i] in ('-c', '-C'):
+        i += 2
+    sub = command[i] if i < len(command) else ''
+    if sub == 'config':
+        return not any(w.startswith('--get') for w in command)
+    if sub == 'symbolic-ref':
+        return len(words) > 2
+    return sub not in _GIT_READS
+
+
 def run(command: list[str], cwd: str = '.', dry_run: bool = False,
         input: str | bytes | None = None,
         env: dict[str, str] | None = None,
@@ -157,6 +215,29 @@ def run(command: list[str], cwd: str = '.', dry_run: bool = False,
     """Run a command and return a RunResult, raising on failure unless fail_on_returncode is False.
 
     Bytes input, only with text=False, goes to the command as it is."""
+    kind = _proto_kind(
+        command) if not dry_run and input is None and env is None else None
+    if kind is not None and kind in _PROTO_GIT:
+        cache = _REF_CACHE if kind == 'refs' else _IMMUTABLE_CACHE
+        key = (tuple(command), os.path.realpath(cwd), text, fail_on_returncode)
+        if key in cache:
+            PROTO_STATS[kind] += 1
+            return cache[key]  # type: ignore[return-value]
+        result = _run(command, cwd, dry_run, input,
+                      env, text, fail_on_returncode)
+        cache[key] = result
+        return result
+    if command and command[0] in ('git', 'jj') and not dry_run and _proto_writes(command):
+        _REF_CACHE.clear()
+    return _run(command, cwd, dry_run, input, env, text, fail_on_returncode)
+
+
+def _run(command: list[str], cwd: str, dry_run: bool,
+         input: str | bytes | None,
+         env: dict[str, str] | None,
+         text: bool,
+         fail_on_returncode: bool
+         ) -> RunResult[list[str]] | RunResult[bytes]:
     use_spinner = input is None and not dry_run
     log.command(join_command_line(command),
                 truncate_for_spinner=use_spinner)

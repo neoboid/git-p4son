@@ -745,6 +745,8 @@ def run_command(args: argparse.Namespace) -> int:
     """Run the command as the root job, whose result is the exit code, then end the log file it opened."""
     # The run's log file starts with its own events, not ones kept from jobs run before it in the process.
     log.file_log.close()
+    from .common import proto_clear
+    proto_clear()
     try:
         with log.quiet(getattr(args, 'quiet', False)):
             return run_job(f'git p4son {args.command}', lambda: _result(args), root=True)

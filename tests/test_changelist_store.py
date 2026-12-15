@@ -9,6 +9,7 @@ from git_p4son.changelist_store import (
     alias_changes,
     alias_for_change,
     find_record,
+    find_per_commit,
     find_review,
     mark_review_started,
     Record,
@@ -24,6 +25,7 @@ from git_p4son.changelist_store import (
     migrate_changelist_aliases,
     rename_changelist_alias,
     save_changelist_alias,
+    set_per_commit,
     update_record,
     validate_alias_name,
 )
@@ -82,6 +84,11 @@ class AliasStoreTestCase(WorkspaceTestCase):
 
     def files(self, store):
         return sorted(os.listdir(self.path(store)))
+
+    def read(self, name):
+        """The alias file of name, as written."""
+        with open(self.path('aliases', f'{name}.toml'), encoding='utf-8') as f:
+            return f.read()
 
     def write_new(self, name, content):
         os.makedirs(self.path('aliases'), exist_ok=True)
@@ -215,15 +222,11 @@ class TestAliasChanges(WorkspaceTestCase):
         self.assertEqual(load_changelist_alias('feat', self.ws), '101')
 
 
-class TestRecord(WorkspaceTestCase):
+class TestRecord(AliasStoreTestCase):
     """An alias made by new records its CL's base and the identities of the commits since it the CL includes."""
 
     RECORD = Record(base='main', base_commit='a' * 40,
                     included=['1760781234 +0200', '1760781299 +0200'])
-
-    def read(self, name):
-        with open(os.path.join(self.ws, CONFIG_DIR, 'aliases', f'{name}.toml'), encoding='utf-8') as f:
-            return f.read()
 
     def test_save_writes_the_record_beside_the_changelist(self):
         save_changelist_alias('feat', '101', self.ws,
@@ -320,6 +323,52 @@ class TestReview(WorkspaceTestCase):
                               force=False, review_tool='my-tool')
         self.assertEqual(find_review('101', self.ws),
                          Review('b', 'my-tool', False))
+
+
+class TestPerCommit(AliasStoreTestCase):
+    def test_a_cl_is_shelved_per_commit_unless_an_alias_records_otherwise(self):
+        save_changelist_alias('feat', '101', self.ws, force=False)
+        self.assertTrue(find_per_commit('101', self.ws))
+        self.assertNotIn('per_commit', self.read('feat'))
+
+    def test_an_alias_records_one_shelf_for_the_change(self):
+        save_changelist_alias('feat', '101', self.ws,
+                              force=False, per_commit=False)
+        self.assertIn('per_commit = false', self.read('feat'))
+        self.assertFalse(find_per_commit('101', self.ws))
+        self.assertTrue(find_per_commit('102', self.ws))
+
+    def test_setting_it_keeps_the_rest(self):
+        record = Record('main', 'abc', ['1'])
+        save_changelist_alias('feat', '101', self.ws, force=False, change='zzzz', record=record,
+                              review_tool='my-tool')
+        set_per_commit('101', False, self.ws)
+        self.assertFalse(find_per_commit('101', self.ws))
+        self.assertEqual(find_record('101', self.ws), ('feat', record))
+        self.assertEqual(find_review('101', self.ws),
+                         Review('feat', 'my-tool', False))
+        self.assertEqual(alias_changes(self.ws), {'feat': 'zzzz'})
+        set_per_commit('101', True, self.ws)
+        self.assertTrue(find_per_commit('101', self.ws))
+        self.assertNotIn('per_commit', self.read('feat'))
+
+    def test_updating_the_record_and_starting_the_review_keep_it(self):
+        save_changelist_alias('feat', '101', self.ws, force=False, record=Record('main', '', []),
+                              review_tool='my-tool', per_commit=False)
+        update_record('feat', Record('main', 'abc', ['1']), self.ws)
+        mark_review_started('feat', self.ws)
+        self.assertFalse(find_per_commit('101', self.ws))
+
+    def test_setting_it_sets_every_alias_of_the_cl(self):
+        save_changelist_alias('a', '101', self.ws,
+                              force=False, per_commit=False)
+        save_changelist_alias('b', '101', self.ws, force=False)
+        save_changelist_alias('c', '102', self.ws, force=False)
+        set_per_commit('101', False, self.ws)
+        self.assertIn('per_commit = false', self.read('b'))
+        self.assertNotIn('per_commit', self.read('c'))
+        set_per_commit('101', True, self.ws)
+        self.assertTrue(find_per_commit('101', self.ws))
 
 
 class TestAliasNamesIgnoreCase(AliasStoreTestCase):

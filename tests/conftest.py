@@ -28,3 +28,11 @@ def no_job_left_running() -> Iterator[None]:
     if node is not None:
         pytest.fail(
             f'The test ended with the job "{node.title}" still running')
+
+
+@pytest.fixture(autouse=True)
+def _prototype_clear_jj_version_cache():
+    # PROTOTYPE: a test may fake jj --version.
+    from git_p4son import jj
+    jj._VERSIONS.clear()
+    yield

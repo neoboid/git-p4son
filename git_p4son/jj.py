@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import os
 import re
 import shlex
 from collections.abc import Iterator
@@ -63,6 +64,15 @@ def _run_live(workspace_dir: str, *command: str) -> RunResult[list[str]]:
 
 def _operation_id(workspace_dir: str) -> str:
     """The id of jj's current operation."""
+    # PROTOTYPE: the single file in op_heads/heads is named for the operation; more than one means jj must merge them.
+    if 'opheads' in _PROTO:
+        try:
+            heads = os.listdir(Path(workspace_dir) / '.jj' /
+                               'repo' / 'op_heads' / 'heads')
+        except OSError:
+            heads = []
+        if len(heads) == 1:
+            return heads[0]
     return _run(workspace_dir, 'op', 'log', '-n', '1',
                 '--no-graph', '-T', 'id').stdout[0]
 
@@ -99,8 +109,22 @@ _ALIAS_DOC_VERSION = (0, 42)
 _P4SON_ALIAS = '["util", "exec", "--", "git-p4son"]'
 
 
+_PROTO = set(os.environ.get('PROTO_JJ', '').split(','))
+_VERSIONS: dict[str, tuple[int, ...]] = {}
+
+
 def _version(workspace_dir: str) -> tuple[int, ...]:
     """The installed jj's (major, minor), or () if it prints none; raise OSError if jj cannot be run."""
+    # PROTOTYPE: once per process and PATH.
+    if 'version' in _PROTO:
+        key = os.environ.get('PATH', '')
+        if key not in _VERSIONS:
+            _VERSIONS[key] = _version_uncached(workspace_dir)
+        return _VERSIONS[key]
+    return _version_uncached(workspace_dir)
+
+
+def _version_uncached(workspace_dir: str) -> tuple[int, ...]:
     match = re.search(r'jj (\d+)\.(\d+)',
                       run(['jj', '--version'], cwd=workspace_dir).stdout[0])
     return () if match is None else tuple(map(int, match.groups()))
@@ -301,6 +325,8 @@ class Workspace:
         tip is the working change, or its parent when the working change is empty and new."""
         if operation == '@':
             operation = _operation_id(directory)
+        if 'fold' in _PROTO:
+            return cls._load_folded(directory, operation)
         working = _resolve(directory, operation, '@')
         bookmarks = {}
         result = _run(directory, 'bookmark', 'list', '-T', 'json(self) ++ "\\n"',
@@ -319,6 +345,43 @@ class Workspace:
                 and len(working.parents) == 1
                 and not workspace.bookmarks_at(working.commit)):
             workspace.tip = workspace.resolve(working.parents[0])
+        return workspace
+
+    @classmethod
+    def _load_folded(cls, directory: str, operation: str) -> Self:
+        # PROTOTYPE: @, its parents and the eol setting in one jj log; bookmarks still their own call.
+        lines = _run(directory, 'log', '-r', '@ | parents(@)', '--no-graph', '-T',
+                     'config("working-copy.eol-conversion") ++ "\\t" ++ ' +
+                     _REVISION_TEMPLATE,
+                     operation=operation).stdout
+        revisions = []
+        eol = ''
+        for line in lines:
+            eol_json, rest = line.split('\t', 1)
+            eol = json.loads(eol_json)
+            revisions.append(Revision.parse(rest))
+        working = revisions[0]
+        if working.conflict or working.divergent:
+            working = _resolve(directory, operation, '@')
+        bookmarks = {}
+        result = _run(directory, 'bookmark', 'list', '-T', 'json(self) ++ "\\n"',
+                      operation=operation)
+        for line in result.stdout:
+            bookmark = json.loads(line)
+            if 'remote' not in bookmark:
+                bookmarks[bookmark['name']] = bookmark['target']
+        if eol not in ('none', 'input', 'input-output'):
+            raise CommandError(
+                f'Unsupported jj working-copy.eol-conversion: {eol}')
+        workspace = cls(directory, operation, working, working, bookmarks, eol)
+        if (working.empty and not working.description
+                and len(working.parents) == 1
+                and not workspace.bookmarks_at(working.commit)):
+            parent = next(
+                (r for r in revisions[1:] if r.commit == working.parents[0]), None)
+            if parent is None or parent.conflict or parent.divergent or not parent.commit.strip('0'):
+                parent = workspace.resolve(working.parents[0])
+            workspace.tip = parent
         return workspace
 
     def run(self, *command: str) -> RunResult[list[str]]:
@@ -638,7 +701,7 @@ def operation(workspace_dir: str, *, lock_only: bool = False,
         workspace = _open(workspace_dir, snapshot, dry_run, lock)
         with marked_as_locked(workspace_dir):
             yield workspace
-    if snapshot:
+    if snapshot and 'noreconcile' not in _PROTO:
         _reconcile(workspace_dir)
 
 

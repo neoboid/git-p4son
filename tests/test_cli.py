@@ -725,8 +725,9 @@ class TestJsonResult(GitRepoTestCase):
 _CTRL_BREAK_SCRIPT = """import time
 from git_p4son.cli import _interrupt_on_ctrl_break
 _interrupt_on_ctrl_break()
-print('ready', flush=True)
 try:
+    # The Ctrl-Break can land before print returns.
+    print('ready', flush=True)
     # Short sleeps, as on Windows a Ctrl-Break, unlike a Ctrl-C, doesn't end one early.
     for _ in range(300):
         time.sleep(0.1)

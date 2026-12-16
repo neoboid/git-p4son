@@ -920,25 +920,25 @@ git p4son review -F description.txt -b main
 ```
 
 `review` checks out the first commit since the base branch and runs `git p4son new --review` on it, then checks out
-each later commit and runs `git p4son update --shelve`, and finally returns to where you started. With Swarm, every
-step but the last sleeps 5 seconds to give Perforce/Swarm time to process the shelf; another
-[review tool](#review-tools) runs once per step instead. Like `new`, it needs a clean git workspace, untracked files
-included, and commits [based on the latest sync](#opening-only-changes-based-on-the-latest-sync), and checks both even
-with `--dry-run`.
+each later commit and runs `git p4son update`, which shelves it as the changelist has a shelf, and finally returns
+to where you started. With Swarm, every step but the last sleeps 5 seconds to give Perforce/Swarm time to process the
+shelf; another [review tool](#review-tools) runs once per step instead. Like `new`, it needs a clean git workspace,
+untracked files included, and commits [based on the latest sync](#opening-only-changes-based-on-the-latest-sync), and
+checks both even with `--dry-run`.
 
 A dry run prints the plan like this, with the base resolved to the commit the first step uses; the later steps find
 it in the changelist's record. The message, which only the first step gets, is printed below it:
 
 ```
 abc1234 First commit: git p4son new my-feature --review -b 5f1d0e9c2a7b4e8d9c0b1a2f3e4d5c6b7a8f9e0d
-def5678 Second commit: git p4son update my-feature --shelve
-ghi9012 Third commit: git p4son update my-feature --shelve
+def5678 Second commit: git p4son update my-feature
+ghi9012 Third commit: git p4son update my-feature
 ```
 
 If a step fails, `review` returns to where you started and names the step and commit that failed. Once the first
 step has created the changelist, the error also says how to finish: after fixing the problem, run the
-`git p4son update my-feature --shelve --per-commit` it prints, which resumes after the last commit that worked, as
-the changelist's record says which commits it includes.
+`git p4son update my-feature` it prints, which resumes after the last commit that worked, as the changelist's
+record says which commits it includes.
 
 ### List-Changes Command
 

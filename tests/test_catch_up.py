@@ -170,7 +170,7 @@ class TestCatchUp(CatchUpTestCase):
         self.add_o()
         self.fail_shelve(2)
         self.command_fails(update_command, ['update', 'feat', '--shelve'],
-                           message='p4 said no\nAfter fixing the problem, run "git p4son update 102 --shelve" again')
+                           message='p4 said no\nAfter fixing the problem, run "git p4son update 102" again')
 
     def fail_shelve(self, failing):
         """Make the edit_and_shelve call numbered failing raise, once."""
@@ -189,7 +189,7 @@ class TestCatchUp(CatchUpTestCase):
         self.add_o()
         self.fail_shelve(1)
         self.command_fails(update_command, ['update', 'feat', '--shelve'],
-                           message='run "git p4son update 102 --shelve" again')
+                           message='run "git p4son update 102" again')
         self.update('--shelve')
         self.assertEqual(self.subjects(), [
                          'Edit m top', 'Add n', 'Rebase onto CL 103', 'Add o'])
@@ -203,7 +203,7 @@ class TestCatchUp(CatchUpTestCase):
         self.add_o()
         self.fail_shelve(1)
         self.command_fails(update_command, ['update', 'feat', '--shelve', '--no-commit-list', '-m', 'Feature2'],
-                           message='run "git p4son update 102 --no-commit-list --shelve --message=Feature2" again')
+                           message='run "git p4son update 102 --no-commit-list --message=Feature2" again')
 
     def test_a_dry_run_says_what_it_would_insert(self):
         self.sync_main({'m.txt': M.replace('8\n', 'eight\n')})

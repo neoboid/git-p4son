@@ -245,8 +245,8 @@ Notes:
   `--no-commit-list` leaves it out, so the description holds exactly the text from the file, plus `#review`. Use it
   for a single-commit change, where a one-entry list would just repeat the title.
 - If a step fails, `review` returns to the branch and names the step and commit that failed. Tell the user what
-  failed. Once the CL exists, the error gives the `git p4son update ... --shelve --per-commit` command that finishes
-  the review after the fix; when the first step (`new`) failed, there is no CL yet, so run `review` again.
+  failed. Once the CL exists, the error gives the `git p4son update ...` command that finishes the review after the
+  fix; when the first step (`new`) failed, there is no CL yet, so run `review` again.
 
 To create a CL without the per-commit steps, use `new` without shelving, or with `--no-per-commit`:
 

@@ -127,7 +127,7 @@ class TestPerCommitJob(GitRepoTestCase):
         first = f"{self.git('rev-parse', '--short=7', 'HEAD~1')} First commit"
         main = self.git('rev-parse', 'main')
         self.assertEqual(report(error), 'p4 said no\nAfter fixing the problem, resume with: '
-                         f'git p4son update rest --per-commit --message=M -b {main}')
+                         f'git p4son update rest --message=M -b {main}')
         self.assertEqual(job_stack(error), [
                          'Running per commit', f'Step 1 of 2: {first}', 'Running first'])
         self.assertEqual(error.returncode, 3)
@@ -139,27 +139,27 @@ class TestPerCommitJob(GitRepoTestCase):
         error = self.step_fails(message='M', message_file='/tmp/msg.txt')
         main = self.git('rev-parse', 'main')
         self.assertTrue(report(error).endswith(
-            f'git p4son update rest --per-commit -F /tmp/msg.txt -b {main}'), error)
+            f'git p4son update rest -F /tmp/msg.txt -b {main}'), error)
 
     def test_failing_later_step_resumes_after_the_last_commit_that_worked(self):
         self.errors['rest'] = CommandError('no')
         error = self.step_fails(message='M')
         first = self.git('rev-parse', 'HEAD~1')
         self.assertTrue(report(error).endswith(
-            f'resume with: git p4son update rest --per-commit -b {first}'), error)
+            f'resume with: git p4son update rest -b {first}'), error)
         self.assert_at('feature', self.feature_head)
 
     def test_a_failing_first_step_resumes_with_resume_first_when_given(self):
         self.errors['first'] = CommandError('no')
         main = self.git('rev-parse', 'main')
         self.assertTrue(report(self.step_fails(resume_first=['update', 'rest', '--shelve'])).endswith(
-            f'resume with: git p4son update rest --shelve --per-commit -b {main}'))
+            f'resume with: git p4son update rest --shelve -b {main}'))
         self.errors.clear()
         self.ran.clear()
         self.errors['rest'] = CommandError('no')
         first = self.git('rev-parse', 'HEAD~1')
         self.assertTrue(report(self.step_fails(resume_first=['update', 'rest', '--shelve'])).endswith(
-            f'resume with: git p4son update rest --per-commit -b {first}'))
+            f'resume with: git p4son update rest -b {first}'))
 
     def test_resumable_adds_a_note_or_stops_the_hint(self):
         self.errors['rest'] = CommandError('no')

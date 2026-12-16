@@ -241,13 +241,13 @@ class TestUpdateUnopened(UpdateTestCase):
         self.p4.ignored.add('gen.txt')
         self.update_fails('--per-commit', '--shelve',
                           message=r'p4 did not open 1 of 1 file in CL 101\. Leave .*\.p4ignore so p4 takes them\.\n'
-                          r'After fixing the problem, resume with: git p4son update 101 --shelve --per-commit$')
+                          r'After fixing the problem, resume with: git p4son update 101 --shelve$')
         self.assertEqual(self.p4.shelved, {})
 
 
 class TestSteps(unittest.TestCase):
     def commands(self, **overrides):
-        return shlex.join(UpdateJob('100', **overrides).command_line('100'))
+        return shlex.join(UpdateJob('100', **overrides).command_line('100', shelf_recorded=False))
 
     def test_plain_update(self):
         self.assertEqual(self.commands(), 'update 100')
@@ -255,6 +255,10 @@ class TestSteps(unittest.TestCase):
     def test_flags(self):
         self.assertEqual(self.commands(no_commit_list=True, no_edit=True, shelve=True, ignore_out_of_date=True),
                          'update 100 --no-commit-list --no-edit --shelve --ignore-out-of-date')
+
+    def test_a_recorded_shelf_leaves_out_shelve(self):
+        self.assertEqual(shlex.join(UpdateJob('100', shelve=True, no_commit_list=True).command_line(
+            '100', shelf_recorded=True)), 'update 100 --no-commit-list')
 
 
 class TestUpdatePerCommit(UpdateTestCase):
@@ -320,7 +324,7 @@ class TestUpdatePerCommit(UpdateTestCase):
         self.command_fails(update_command, ['update', '101', '--per-commit', '--shelve', '-b', 'main'],
                            message=r'^p4 said no\n'
                                    r'After fixing the problem, resume with: '
-                                   rf'{self.p4son_command} update 101 --shelve --per-commit -b {first_commit}$')
+                                   rf'{self.p4son_command} update 101 --shelve -b {first_commit}$')
 
     def fail_first_step(self, argv, **overrides):
         """Run update with argv and the first step failing; returns the error message."""
@@ -337,7 +341,7 @@ class TestUpdatePerCommit(UpdateTestCase):
         error = self.fail_first_step(
             ['update', '101', '--per-commit', '--shelve', '-b', 'main', '-m', '-WIP title'])
         self.assertTrue(error.endswith(
-            f"resume with: {self.p4son_command} update 101 --shelve --per-commit '--message=-WIP title' -b {main}"),
+            f"resume with: {self.p4son_command} update 101 --shelve '--message=-WIP title' -b {main}"),
             error)
 
     def test_failed_first_step_resumes_with_the_message_file(self):
@@ -345,7 +349,7 @@ class TestUpdatePerCommit(UpdateTestCase):
         error = self.fail_first_step(['update', '101', '--per-commit', '--shelve', '-b', 'main', '-F', '/tmp/msg.txt'],
                                      message='From the file')
         self.assertTrue(error.endswith(
-            f'resume with: {self.p4son_command} update 101 --shelve --per-commit -F /tmp/msg.txt -b {main}'), error)
+            f'resume with: {self.p4son_command} update 101 --shelve -F /tmp/msg.txt -b {main}'), error)
 
     def test_dry_run_prints_the_steps(self):
         out = self.update('--dry-run', '--shelve')
@@ -508,7 +512,7 @@ class TestUpdateIncluded(IncludedTestCase):
         patch_steps(self, UpdateJob, fail_steps(
             CommandError('p4 said no'), at=2))
         self.command_fails(update_command, ['update', '101', '--per-commit', '--shelve'],
-                           message=rf'resume with: {self.p4son_command} update 101 --shelve --per-commit$')
+                           message=rf'resume with: {self.p4son_command} update 101$')
         self.update('--per-commit', '--shelve')
         self.assertEqual(self.included(), 4)
 

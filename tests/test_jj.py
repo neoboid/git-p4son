@@ -544,6 +544,72 @@ class TestWorkspace(JjRepoTestCase):
             self.assertEqual(workspace.resolve_base(
                 'main'), self.commit_of('main'))
 
+    def operation_id(self):
+        return self.jj('--ignore-working-copy', 'op', 'log', '-n1', '--no-graph', '-T', 'id')
+
+    def conflicted_merge(self):
+        """Start a working change merging two changes that edit a.txt differently."""
+        changes = []
+        for content in ('one\n', 'two\n'):
+            self.jj('new', 'main', '-m', content.strip())
+            self.write_file('a.txt', content)
+            changes.append(
+                self.jj('log', '-r', '@', '--no-graph', '-T', 'change_id'))
+        self.jj('new', *changes)
+
+    def test_loads_at_jj_s_current_operation(self):
+        workspace = jj.Workspace.load(self.ws, '@')
+        self.assertEqual(workspace.operation, self.operation_id())
+        self.assertEqual(workspace.working.commit, self.commit_of('@'))
+        self.assertEqual(workspace.eol_conversion, 'none')
+
+    def concurrent_operations(self):
+        """Create a bookmark at two concurrent operations, leaving jj two operation heads to merge."""
+        earlier = self.operation_id()
+        self.jj('--ignore-working-copy', 'bookmark',
+                'create', 'one', '-r', 'main')
+        self.jj('--ignore-working-copy', '--at-op', earlier,
+                'bookmark', 'create', 'two', '-r', 'main')
+        self.assertEqual(
+            len(os.listdir(os.path.join(self.ws, '.jj', 'repo', 'op_heads', 'heads'))), 2)
+
+    def test_concurrent_operations_are_not_loaded_from_either_one(self):
+        self.concurrent_operations()
+        with self.assertRaisesRegex(RunError, 'op log'):
+            jj.Workspace.load(self.ws, '@')
+
+    def test_loads_jj_s_line_ending_setting(self):
+        self.jj('config', 'set', '--repo',
+                'working-copy.eol-conversion', 'input')
+        self.assertEqual(jj.Workspace.load(
+            self.ws, '@').eol_conversion, 'input')
+
+    def test_a_conflicted_working_change_is_refused(self):
+        self.conflicted_merge()
+        with self.assertRaisesRegex(CommandError, 'jj revision "@" has conflicts'):
+            jj.Workspace.load(self.ws, '@')
+
+    def test_an_empty_change_on_a_divergent_parent_is_refused(self):
+        self.jj('new', 'main', '-m', 'side')
+        side = self.jj('log', '-r', '@', '--no-graph', '-T', 'change_id')
+        self.jj('new', 'main')
+        # Rewriting the change at an earlier operation too leaves two revisions of it: a divergent change.
+        earlier = self.operation_id()
+        self.jj('describe', '-r', side, '-m', 'side, reworded')
+        self.jj('--at-op', earlier, 'describe',
+                '-r', side, '-m', 'side, reworded elsewhere')
+        self.jj('status')
+        commit = self.jj('log', '-r', f'change_id({side})', '--no-graph',
+                         '-T', 'commit_id ++ "\\n"').splitlines()[0]
+        self.jj('new', commit)
+        with self.assertRaisesRegex(CommandError, f'jj revision "{commit}" is divergent'):
+            jj.Workspace.load(self.ws, '@')
+
+    def test_an_empty_change_on_the_root_is_refused(self):
+        self.jj('new', 'root()')
+        with self.assertRaisesRegex(CommandError, 'The jj root revision has no git commit'):
+            jj.Workspace.load(self.ws, '@')
+
     def test_clean_check_is_one_section_closed_once_both_checks_pass(self):
         with self.operation() as workspace, captured_output() as out:
             workspace.check_clean()

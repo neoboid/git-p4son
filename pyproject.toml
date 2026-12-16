@@ -42,6 +42,7 @@ Changelog = "https://github.com/neoboid/git-p4son/blob/main/CHANGELOG.md"
 [tool.pytest.ini_options]
 # The integration tests run only when asked for: python -m pytest integration.
 testpaths = ["tests"]
+markers = ["smoke: a command test that the default run keeps, see tests/conftest.py"]
 
 [tool.mypy]
 files = ["git_p4son", "tests", "integration"]

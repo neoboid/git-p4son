@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pytest
+
 from git_p4son.alias import (
     alias_clean_command,
     alias_delete_command,
@@ -472,6 +474,7 @@ class TestAliasRename(P4RepoTestCase):
         self.assertEqual(list_changelist_aliases(
             self.ws), [('feature-v2', '101')])
 
+    @pytest.mark.smoke
     def test_two_names_rename_old_to_new(self):
         self.p4son('alias', 'rename', 'feature', 'other')
         self.assertEqual(list_changelist_aliases(self.ws), [('other', '101')])

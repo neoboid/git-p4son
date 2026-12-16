@@ -2,6 +2,8 @@
 
 import os
 
+import pytest
+
 from git_p4son.new import new_command
 from git_p4son.update import update_command
 from tests.helpers import on_jj, P4RepoTestCase, start_patch
@@ -43,6 +45,7 @@ class RenameTestCase(P4RepoTestCase):
 
 
 class TestRenames(RenameTestCase):
+    @pytest.mark.smoke
     def test_new_opens_a_rename_as_a_move_with_its_edit(self):
         self.move('m.txt', 'src/m.txt', M_EDITED)
         self.commit('Move m')
@@ -59,6 +62,7 @@ class TestRenames(RenameTestCase):
         self.new()
         self.assert_moved('m.txt', 'src/m.txt')
 
+    @pytest.mark.smoke
     def test_update_keeps_the_move_open(self):
         self.move('m.txt', 'src/m.txt')
         self.commit('Move m')

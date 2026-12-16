@@ -305,7 +305,14 @@ class Workspace:
         tip is the working change, or its parent when the working change is empty and new."""
         if operation == '@':
             operation = _operation_id(directory)
-        working = _resolve(directory, operation, '@')
+        # Each line is jj's working-copy.eol-conversion, as JSON, and a revision: @ first, then its parents.
+        lines = _run(directory, 'log', '-r', '@ | parents(@)', '--no-graph', '-T',
+                     'config("working-copy.eol-conversion") ++ "\\t" ++ ' +
+                     _REVISION_TEMPLATE,
+                     operation=operation).stdout
+        eol = json.loads(lines[0].split('\t', 1)[0])
+        revisions = [Revision.parse(line.split('\t', 1)[1]) for line in lines]
+        working = _checked('@', revisions[0])
         bookmarks = {}
         result = _run(directory, 'bookmark', 'list', '-T', 'json(self) ++ "\\n"',
                       operation=operation)
@@ -313,8 +320,6 @@ class Workspace:
             bookmark = json.loads(line)
             if 'remote' not in bookmark:
                 bookmarks[bookmark['name']] = bookmark['target']
-        eol = _run(directory, 'config', 'get', 'working-copy.eol-conversion',
-                   operation=operation).stdout[0]
         if eol not in ('none', 'input', 'input-output'):
             raise CommandError(
                 f'Unsupported jj working-copy.eol-conversion: {eol}')
@@ -322,7 +327,7 @@ class Workspace:
         if (working.empty and not working.description
                 and len(working.parents) == 1
                 and not workspace.bookmarks_at(working.commit)):
-            workspace.tip = workspace.resolve(working.parents[0])
+            workspace.tip = _checked(working.parents[0], revisions[1])
         return workspace
 
     def run(self, *command: str) -> RunResult[list[str]]:

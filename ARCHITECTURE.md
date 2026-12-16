@@ -310,6 +310,7 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   command runs, yielding a `Workspace`, or None outside jj and with `lock_only`, which the git backend uses and which
   needs no jj. The `Workspace` resolves the change git-p4son works on (the working change, or its parent when the
   working change is empty and new), its bookmark and the default base; commands reach it only through `JjBackend`.
+  `Workspace.load` reads the working change, its parents and jj's `working-copy.eol-conversion` in one `jj log`.
   Without a snapshot, `snapshotted` is false and `check_clean` refuses any file on disk that differs from the working
   change, as only a snapshot would take it in, and `check_git_imported` refuses git's HEAD or local branches moved since
   jj last imported them (HEAD against the working change's parent, the branches against jj's `@git` bookmarks), which

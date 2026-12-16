@@ -263,7 +263,11 @@ def _resolve(directory: str, operation: str, revision: str) -> Revision:
     if len(lines) != 1:
         raise RevisionNotFoundError(
             f'jj revision "{revision}" names {len(lines)} changes. Name exactly one.')
-    resolved = Revision.parse(lines[0])
+    return _checked(revision, Revision.parse(lines[0]))
+
+
+def _checked(revision: str, resolved: Revision) -> Revision:
+    """Return resolved, which revision named, or raise CommandError if it has conflicts, divergence or no git commit."""
     if resolved.conflict:
         raise CommandError(
             f'jj revision "{revision}" has conflicts. Resolve them first.')

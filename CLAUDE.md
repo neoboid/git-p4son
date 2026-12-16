@@ -26,8 +26,18 @@ The project has zero external dependencies (standard library only). Python 3.11+
 
 Run tests with:
 ```bash
+# The default run, for iterating: a smoke set of a few seconds
 python -m pytest tests/ -n auto --maxprocesses 8
+
+# The full suite, as CI and the bump script run it: run it before asking for a review
+python -m pytest tests/ -n auto --maxprocesses 8 --full
 ```
+
+The default run leaves out the tests that need jj or a shell (the classes `requires` marks, the `on_jj` twins among
+them) and the command tests (`P4RepoTestCase`) not marked `@pytest.mark.smoke`; `in_default_run` in `tests/helpers.py`
+decides, and pytest's header and summary say when it ran. A run that names a test file or a test (`tests/test_new.py`,
+or `...::TestNew::test_shelve`), or chooses tests with `-k`, `-m` or `--lf`, runs all it chooses. A new command test is
+full-suite only unless marked `smoke`; mark one only for a command or flow the smoke set has no happy path for yet.
 
 The tests run the jobs in strict mode (`tests/__init__.py`), which raises on a job that breaks a rule of the job
 tree, where a real run only records it (see Code Style), and fail a test that ends with a job still running

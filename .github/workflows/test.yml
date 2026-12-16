@@ -60,7 +60,7 @@ jobs:
       - run: pip install -e . && pip install pytest pytest-xdist
       # Without jj, or a shell the completion hooks are tested in, those tests would be skipped; here they fail instead.
       - run: >-
-          python -m pytest tests/ -n auto --maxprocesses 8 --require jj --require pwsh
+          python -m pytest tests/ -n auto --maxprocesses 8 --full --require jj --require pwsh
           ${{ matrix.os != 'windows-latest' && '--require bash --require zsh' || '' }}
 
   # One Python is enough: python_version in pyproject.toml makes the result the same on every Python.

@@ -589,7 +589,7 @@ workspace, so the sync branch is the one branch it matches; rebase your branches
   before it they go back, which it warns about. With [split users](#split-users), a split commit below a
   cherry-picked changelist shows its files go back, and the next commit brings them forward again.
   `sync last-synced` re-syncs the cherry-picks too.
-- **`update --shelve`'s catch-up commit** names the cherry-picks too, such as "Rebase onto CL 12340 with
+- **The catch-up commit of an `update` that shelves** names the cherry-picks too, such as "Rebase onto CL 12340 with
   cherry-picks 12345, 12352".
 
 ### Sync-Split-Users Command
@@ -751,7 +751,7 @@ git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRA
 **Examples:**
 ```sh
 git p4son update              # fold the new commits into the changelist, and re-shelve it if it has a shelf
-git p4son update --shelve     # update and shelve, a shelf per new commit unless the alias says otherwise
+git p4son update --shelve     # shelve a changelist that has no shelf yet, a shelf per new commit
 git p4son update --no-shelve  # update a shelved changelist without shelving, such as to build and test first
 git p4son update --shelve --no-per-commit   # one shelf for the new commits, and for later updates too
 git p4son update --review     # put a changelist made without --review up for review
@@ -780,10 +780,10 @@ stays as you wrote it.
 #### After a sync
 
 A shelf holds whole files, so after a sync that changed files the changelist touches, the next shelf would mix the
-sync's changes into your next patch. So when `update --shelve` finds you synced and rebased, it first inserts an empty
-commit, `Rebase onto CL <N>`, after the last included commit, and shelves it on its own: its patch holds what the sync
-changed. After a [cherry-pick](#cherry-pick-command) it names those too: `Rebase onto CL <N> with cherry-picks <X>,
-<Y>`. An update that doesn't shelve leaves this to the next one that does, and a dry run says what it would
+sync's changes into your next patch. So when an `update` that shelves finds you synced and rebased, it first inserts
+an empty commit, `Rebase onto CL <N>`, after the last included commit, and shelves it on its own: its patch holds what
+the sync changed. After a [cherry-pick](#cherry-pick-command) it names those too: `Rebase onto CL <N> with cherry-picks
+<X>, <Y>`. An update that doesn't shelve leaves this to the next one that does, and a dry run says what it would
 insert.
 
 #### Changelists without a record
@@ -1328,8 +1328,8 @@ update = ["update"]
 ```
 
 `--review-tool my-tool` pushes a review to it, and `default` makes it the default, so `--review-tool swarm` picks
-Swarm again. The alias records the changelist's tool by name, Swarm included, so `update --shelve` runs it again
-without naming it, and a review stays on its tool when the default changes. `update` never falls back to the default:
+Swarm again. The alias records the changelist's tool by name, Swarm included, so `update` runs it again without
+naming it, and a review stays on its tool when the default changes. `update` never falls back to the default:
 an alias that records no tool, such as one made by `alias new`, gets no tool run until
 [`review-tool set`](#review-tool-command) records one. `--no-alias` is refused with any tool but Swarm.
 
@@ -1621,7 +1621,7 @@ start if files changed after jj's snapshot, as the checkouts would overwrite the
 
 ```sh
 git p4son review -b main
-git p4son update --shelve
+git p4son update
 ```
 
 To use the git workflow on purpose, put `--backend git` **before** the command. This uses git branches, `HEAD` and

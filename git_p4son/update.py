@@ -121,7 +121,7 @@ class UpdateJob(Job[None]):
         if update.shelve is not None:
             return update._update(changelist, found, by_default=False, new_review=new_review)
         # A CL that has a shelf is shelved again, as the record knows: --no-edit changes only the description.
-        shelved = found is not None and found[1].base_commit != '' and not self.no_edit
+        shelved = found is not None and found[1].shelved and not self.no_edit
         return replace(self, shelve=shelved)._update(changelist, found, by_default=shelved)
 
     def _update(self, changelist: str, found: tuple[str, Record] | None, by_default: bool,

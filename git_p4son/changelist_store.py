@@ -29,6 +29,11 @@ class Record:
     # The identity of an inserted catch-up commit the CL doesn't include yet, so a rerun still shelves it alone.
     catch_up: str = ''
 
+    @property
+    def shelved(self) -> bool:
+        """Whether the CL has a shelf, as only a shelve sets base_commit."""
+        return self.base_commit != ''
+
 
 class Review(NamedTuple):
     """The review tool an alias records for its CL, and whether the tool has run for it yet."""

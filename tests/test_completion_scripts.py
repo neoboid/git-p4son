@@ -12,6 +12,8 @@ from git_p4son.toml_writer import format_key
 from tests.helpers import isolate_jj, requires, requires_jj, WorkspaceTestCase
 
 COMPLETIONS = str(files('git_p4son') / 'completions')
+# The line complete_lines prints after each line's matches.
+END_OF_MATCHES = '----'
 CANDIDATES = ['sync\tSync the git repository with Perforce',
               'sync-split-users\tShow or edit the split users']
 # jj aliases that run git-p4son under other names, in the forms init writes and by hand, and ones that don't.
@@ -197,17 +199,32 @@ class TestPowerShellHook(HookTestCase):
         """Complete line, with the cursor at its end, through PowerShell's own completion; returns the matches.
 
         then holds lines to run after the setup, before completing."""
+        return self.complete_lines([line], setup, sourced, then)[0]
+
+    def complete_lines(self, lines, setup='dynamic', sourced=1, then=()):
+        """Complete each of lines as complete does, all in one pwsh; returns the matches of each."""
         hook = os.path.join(COMPLETIONS, 'git-p4son-jj.ps1')
         script = os.path.join(self.ws, 'complete.ps1')
-        with open(script, 'w', encoding='utf-8') as f:
-            f.write('\n'.join([
-                self.SETUPS[setup], *[f". '{hook}'"] * sourced, *then,
-                f"$line = '{line}'",
-                '$found = (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches',
+        body = [self.SETUPS[setup], *[f". '{hook}'"] * sourced, *then,
                 # Written in UTF-8, whatever the console's encoding, for the test to read.
-                '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
-                '$found | ForEach-Object { $_.CompletionText }']))
-        return self.run_shell(['pwsh', '-NoProfile', '-NonInteractive', '-File', script])
+                '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)']
+        for line in lines:
+            body += [f"$line = '{line}'",
+                     '$found = (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches',
+                     '$found | ForEach-Object { $_.CompletionText }',
+                     f"'{END_OF_MATCHES}'"]
+        with open(script, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(body))
+        out = self.run_shell(
+            ['pwsh', '-NoProfile', '-NonInteractive', '-File', script])
+        found: list[list[str]] = [[]]
+        for item in out:
+            if item == END_OF_MATCHES:
+                found.append([])
+            else:
+                found[-1].append(item)
+        self.assertEqual(found.pop(), [])
+        return found
 
     def test_completes_the_words_after_p4son_through_git_p4son(self):
         self.assertEqual(self.complete('jj p4son sy'),
@@ -233,12 +250,11 @@ class TestPowerShellHook(HookTestCase):
 
     def test_completes_after_any_jj_alias_that_runs_git_p4son(self):
         self.jj_aliases(**RENAMED)
-        for alias in RUN_GIT_P4SON:
-            self.assertEqual(self.complete(f'jj {alias} sy'),
-                             ['sync', 'sync-split-users'])
-        for word in ('gs', 'l', 'log'):
-            self.complete(f'jj {word} sy')
-        self.assertEqual(self.asked(), ['complete -- sy'] * len(RUN_GIT_P4SON))
+        found = self.complete_lines(
+            [f'jj {word} sy' for word in (*RUN_GIT_P4SON, 'gs', 'l', 'log')])
+        n = len(RUN_GIT_P4SON)
+        self.assertEqual(found[:n], [['sync', 'sync-split-users']] * n)
+        self.assertEqual(self.asked(), ['complete -- sy'] * n)
 
     # A console that decodes native output in another encoding than UTF-8, as Windows' does.
     LATIN1_CONSOLE = '[Console]::OutputEncoding = [Text.Encoding]::Latin1'

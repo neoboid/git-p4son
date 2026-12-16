@@ -255,14 +255,13 @@ def jj_tracked(workspace_dir: str) -> list[str]:
 
 def init_git_repo(path: str) -> None:
     """Make path a git repository on branch main, with a committer configured and no automatic maintenance."""
+    subprocess.run(['git', 'init', '-q', '-b', 'main'], cwd=path, capture_output=True,
+                   check=True)
     # No background maintenance after commits: it races with copying a built workspace.
-    for args in (['init', '-q', '-b', 'main'],
-                 ['config', 'user.email', 'test@example.com'],
-                 ['config', 'user.name', 'Test'],
-                 ['config', 'maintenance.auto', 'false'],
-                 ['config', 'gc.auto', '0']):
-        subprocess.run(['git', *args], cwd=path, capture_output=True,
-                       check=True)
+    with open(os.path.join(path, '.git', 'config'), 'a', encoding='utf-8') as f:
+        f.write('[user]\n\temail = test@example.com\n\tname = Test\n'
+                '[maintenance]\n\tauto = false\n'
+                '[gc]\n\tauto = 0\n')
 
 
 # The workspaces build_workspace built, by the class defining it: (directory, the attributes it set).

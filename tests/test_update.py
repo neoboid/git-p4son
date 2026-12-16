@@ -4,6 +4,8 @@ import shlex
 import unittest
 from unittest import mock
 
+import pytest
+
 from git_p4son.changelist_store import (
     find_per_commit,
     delete_changelist_alias,
@@ -64,6 +66,7 @@ class UpdateTestCase(P4RepoTestCase):
 
 
 class TestUpdate(UpdateTestCase):
+    @pytest.mark.smoke
     def test_merges_new_commits_into_the_description(self):
         self.commit_change_c()
         out = self.update()
@@ -274,6 +277,7 @@ class TestUpdatePerCommit(UpdateTestCase):
     def update(self, *argv):
         return super().update('--per-commit', '-b', 'main', *argv)
 
+    @pytest.mark.smoke
     def test_updates_once_per_commit_and_returns(self):
         self.p4.pending['101'] = ['Feature']
         self.update('--shelve')
@@ -567,6 +571,7 @@ class TestUpdateShelvesAShelvedCL(IncludedTestCase):
         self.update()
         self.assertEqual(self.shelves(), [])
 
+    @pytest.mark.smoke
     def test_a_cl_with_a_shelf_is_shelved(self):
         self.shelve_once()
         self.commit_change_c()
@@ -640,6 +645,7 @@ class TestUpdateReview(IncludedTestCase):
         self.update('--review')
         self.assertEqual(self.keywords(), ['#review-12'])
 
+    @pytest.mark.smoke
     def test_a_tool_is_recorded_and_creates_the_review(self):
         self.update('--review-tool', 'my-tool')
         self.assertEqual(self.actions(), [['create', '101']])

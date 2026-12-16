@@ -5,6 +5,8 @@ import stat
 import subprocess
 import unittest
 
+import pytest
+
 from git_p4son.common import CommandError
 from git_p4son.lib import edit_and_shelve
 from git_p4son.new import new_command
@@ -97,6 +99,7 @@ class TestCatchUp(CatchUpTestCase):
         self.assertEqual(recorded('102', self.ws).base_commit,
                          self.git('rev-parse', 'main'))
 
+    @pytest.mark.smoke
     def test_a_plain_update_shelves_the_catch_up_then_the_tip(self):
         self.sync_main({'m.txt': M.replace('8\n', 'eight\n')})
         self.add_o()

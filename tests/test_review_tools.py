@@ -4,6 +4,8 @@ import os
 import sys
 from unittest import mock
 
+import pytest
+
 from git_p4son.changelist_store import Record, alias_changes, find_record, find_review, Review, save_changelist_alias
 from git_p4son.common import CommandError, RunResult
 from git_p4son.config import load_config
@@ -240,6 +242,7 @@ class TestReviewToolCommand(P4RepoTestCase):
         return out[min(out.index(heading) for heading in ('# Review tool', '# Setting', '# Default')
                        if heading in out):]
 
+    @pytest.mark.smoke
     def test_set_records_the_tool_in_the_current_alias_as_started(self):
         self.assertEqual(self.report('set', 'my-tool'),
                          '# Setting the review tool of alias feature\n[ok] my-tool, review started\n')

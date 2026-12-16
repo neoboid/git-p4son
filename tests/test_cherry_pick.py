@@ -5,6 +5,8 @@ import io
 import os
 import unittest
 
+import pytest
+
 from git_p4son.cherry_pick import cherry_pick_command
 from git_p4son.cli import create_parser
 from git_p4son.git import SyncState, git_last_synced_changelist, sync_state
@@ -38,6 +40,7 @@ class CherryPickTestCase(P4RepoTestCase):
 
 
 class TestCherryPick(CherryPickTestCase):
+    @pytest.mark.smoke
     def test_syncs_only_the_changelist_s_files_and_commits_them(self):
         out = self.cherry_pick('102')
         self.assertEqual(self.files(), {'a.txt': 'a1\n', 'b.txt': 'b2\n'})

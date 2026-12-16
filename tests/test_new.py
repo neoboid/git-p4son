@@ -5,6 +5,8 @@ import shlex
 import unittest
 from unittest import mock
 
+import pytest
+
 from git_p4son.changelist_store import (
     Review,
     find_per_commit,
@@ -53,6 +55,7 @@ class NewTestCase(P4RepoTestCase):
 
 
 class TestNew(NewTestCase):
+    @pytest.mark.smoke
     def test_creates_a_changelist_with_the_git_changes(self):
         out = self.new()
         self.assertEqual(self.p4.pending, {'101': FEATURE_DESCRIPTION})
@@ -62,6 +65,7 @@ class TestNew(NewTestCase):
         self.assertIn('Created CL 101 (alias=feat)', out)
         self.assertIn('Opened 3 files', out)
 
+    @pytest.mark.smoke
     def test_review_adds_the_keyword_and_shelves(self):
         self.new('--review')
         self.assertEqual(self.p4.pending['101'],
@@ -239,6 +243,7 @@ class TestNewReviewTool(NewTestCase):
         self.assertEqual(find_review('101', self.ws),
                          Review('feat', 'my-tool', True))
 
+    @pytest.mark.smoke
     def test_review_uses_the_default_tool(self):
         save_config(self.ws, {'review-tool': {'default': 'my-tool'}})
         self.new('--review')
@@ -418,6 +423,7 @@ class TestNewPerCommit(PerCommitTestCase):
         self.sleep.assert_called_once_with(5)
         self.assert_at('feature', self.feature_head)
 
+    @pytest.mark.smoke
     def test_review_runs_the_same_steps(self):
         out = self.run_command(
             new_command, ['review', 'my-feature', '-m', 'Feature', '-b', 'main'])

@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pytest
+
 from git_p4son import __version__
 from git_p4son.common import CommandError, RunError, join_command_line
 from git_p4son.git import format_sync_subject, merge_file
@@ -260,6 +262,7 @@ class SyncTestCase(P4RepoTestCase):
 
 
 class TestSync(SyncTestCase):
+    @pytest.mark.smoke
     def test_syncs_to_the_latest_changelist_by_default(self):
         self.p4.submit(101, {'a.txt': 'a2\n'})
         self.p4.submit(102, {'c.txt': 'c1\n'})
@@ -280,6 +283,7 @@ class TestSync(SyncTestCase):
         self.assertEqual(self.synced_commits(), [101])
         self.assertEqual(self.read('a.txt'), 'a2\n')
 
+    @pytest.mark.smoke
     def test_several_changelists_get_a_commit_each(self):
         for change, content in ((101, 'a2\n'), (102, 'a3\n'), (103, 'a4\n')):
             self.p4.submit(change, {'a.txt': content})
@@ -637,6 +641,7 @@ class TestSyncResume(SyncTestCase):
                           'g.txt': 'g1\n'})
         self.assertIsNone(self.sync_progress_file())
 
+    @pytest.mark.smoke
     def test_an_interruption_in_the_first_pass_resumes_with_only_its_files_left(self):
         self.p4.interrupt_sync('@101', after=2)
         self.interrupted_sync('101', '102')

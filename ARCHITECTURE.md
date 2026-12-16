@@ -251,7 +251,8 @@ aliases. A switch for the test runs is a pytest option, such as `--require`, in 
   so nothing is parsed again, and the steps skip `run_command`, whose clean check runs once, before them. The base is
   resolved once to a SHA and given to the steps `base_to` names; the base's name goes to every step, as the steps get
   the base as a commit. It returns to where it started, also when a step fails, adds a note to the error with the
-  command that resumes after the last commit that worked, `resume_hint`'s, and the steps done, and sleeps the delay
+  command that resumes after the last commit that worked, `resume_hint`'s (`resume_first` when the first step failed,
+  whose shelf isn't recorded yet, else `rest`), and the steps done, and sleeps the delay
   its caller gives between steps. A dry run lists the steps it would run.
 
 - **`processes.py`** - Blocking processes: reading the `[sync] blocking-processes` setting, listing running

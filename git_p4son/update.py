@@ -233,7 +233,7 @@ class UpdateJob(Job[None]):
             f'Updating CL {changelist} once per commit', self.step(changelist),
             base_branch if plan is None else plan.after,
             sleep=_shelf_delay(review), dry_run=self.dry_run,
-            first=step, rest=step, message=self.message, message_file=self.message_file,
+            first=step, rest=step, resume_first=step, message=self.message, message_file=self.message_file,
             base_to='every step' if plan is None else 'no step')
 
     def _shelve_twice(self, plan: Plan, catch_up: str, changelist: str, review: Review | None) -> None:
@@ -244,7 +244,7 @@ class UpdateJob(Job[None]):
         try:
             PerCommitJob(f'Shelving CL {changelist} twice', self.step(changelist), plan.after,
                          sleep=_shelf_delay(review), dry_run=False,
-                         first=step, rest=step, message=self.message, resumable=lambda: None,
+                         first=step, rest=step, resume_first=step, message=self.message, resumable=lambda: None,
                          only=[catch_up, workspace().backend.revision], base_to='no step')()
         except CommandError as error:
             # The record keeps the catch-up until it is included, so the same command finishes either step.

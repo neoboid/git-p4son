@@ -26,7 +26,7 @@ def message_args(message: str | None, message_file: str | None) -> list[str]:
     return ['-F', message_file] if message_file else [f'--message={message}']
 
 
-def _resume_hint(rest: list[str], resume_after: str | None, message: str | None, message_file: str | None,
+def _resume_hint(line: list[str], resume_after: str | None, message: str | None, message_file: str | None,
                  resumable: Callable[[], str | None] | None) -> str | None:
     """How to resume after resume_after, or without -b if None, or None when resumable says there is nothing to
     resume."""
@@ -34,9 +34,9 @@ def _resume_hint(rest: list[str], resume_after: str | None, message: str | None,
     if note is None:
         return None
     base = [] if resume_after is None else ['-b', resume_after]
-    line = shlex.join([*command().split(), *rest, '--per-commit',
-                      *message_args(message, message_file), *base])
-    return f'{note} After fixing the problem, resume with: {line}'.lstrip()
+    resume = shlex.join([*command().split(), *line, '--per-commit',
+                         *message_args(message, message_file), *base])
+    return f'{note} After fixing the problem, resume with: {resume}'.lstrip()
 
 
 # A step's job, any callable that runs one, from its number, the -b it gets (None leaves it to the record) and the
@@ -58,6 +58,8 @@ class PerCommitJob(Job[None]):
     # What the first step and the later ones run, as git p4son arguments, for the plan and the result.
     first: list[str]
     rest: list[str]
+    # What resumes the run when its first step fails; rest resumes it after a later one.
+    resume_first: list[str]
     message: str | None = None
     message_file: str | None = None
     resumable: Callable[[], str | None] | None = None
@@ -94,7 +96,8 @@ class PerCommitJob(Job[None]):
                     run_step(_title(name, label), label,
                              commit, checkout, step)
                 except CommandError as error:
-                    hint = _resume_hint(self.rest, resume_after if self.base_to == 'every step' else None,
+                    line = self.resume_first if number == 1 else self.rest
+                    hint = _resume_hint(line, resume_after if self.base_to == 'every step' else None,
                                         message, self.message_file, self.resumable)
                     if hint:
                         error.add_note(hint)

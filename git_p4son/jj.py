@@ -63,6 +63,14 @@ def _run_live(workspace_dir: str, *command: str) -> RunResult[list[str]]:
 
 def _operation_id(workspace_dir: str) -> str:
     """The id of jj's current operation."""
+    # jj names an empty file in op_heads/heads for each head operation; more than one is for jj to merge.
+    try:
+        heads = os.listdir(Path(workspace_dir) / '.jj' /
+                           'repo' / 'op_heads' / 'heads')
+    except OSError:
+        heads = []
+    if len(heads) == 1:
+        return heads[0]
     return _run(workspace_dir, 'op', 'log', '-n', '1',
                 '--no-graph', '-T', 'id').stdout[0]
 

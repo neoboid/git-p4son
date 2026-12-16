@@ -349,15 +349,15 @@ class TestSteps(unittest.TestCase):
 
     def test_review_shelves_each_update(self):
         self.assertEqual(self.commands('feat', '--review'),
-                         ('new feat --review', 'update feat --shelve'))
+                         ('new feat --review', 'update feat'))
 
     def test_shelve_shelves_each_update(self):
         self.assertEqual(self.commands('feat', '--shelve'),
-                         ('new feat --shelve', 'update feat --shelve'))
+                         ('new feat --shelve', 'update feat'))
 
     def test_review_over_shelve(self):
         self.assertEqual(self.commands('feat', '--review', '--shelve'),
-                         ('new feat --review', 'update feat --shelve'))
+                         ('new feat --review', 'update feat'))
 
     def test_without_shelving_neither_step_shelves(self):
         self.assertEqual(self.commands('feat'), ('new feat', 'update feat'))
@@ -365,11 +365,11 @@ class TestSteps(unittest.TestCase):
     def test_force_and_no_commit_list(self):
         self.assertEqual(self.commands('feat', '--review', '--force', '--no-commit-list'),
                          ('new feat --review --force --no-commit-list',
-                          'update feat --shelve --no-commit-list'))
+                          'update feat --no-commit-list'))
 
     def test_ignore_out_of_date_goes_to_both_steps(self):
         self.assertEqual(self.commands('feat', '--review', '--ignore-out-of-date'),
-                         ('new feat --review --ignore-out-of-date', 'update feat --shelve --ignore-out-of-date'))
+                         ('new feat --review --ignore-out-of-date', 'update feat --ignore-out-of-date'))
 
     def test_alias_with_special_chars(self):
         first, rest = self.commands('my feature')
@@ -422,7 +422,7 @@ class TestNewPerCommit(PerCommitTestCase):
         out = self.run_command(
             new_command, ['review', 'my-feature', '-m', 'Feature', '-b', 'main'])
         self.assertIn(f'Ran 2 steps, {self.p4son_command} new my-feature --review, then {self.p4son_command} update '
-                      'my-feature --shelve\n', out)
+                      'my-feature\n', out)
         self.assertEqual(len(self.shelves()), 2)
 
     def test_dry_run_prints_the_steps(self):
@@ -433,7 +433,7 @@ class TestNewPerCommit(PerCommitTestCase):
                       f'[ok] For step 1, {self.p4son_command} new my-feature --review\n', out)
         self.assertRegex(out, r'Step 1 of 2: \w+ Change a\nStep 2 of 2: \w+ Replace b with c\n'
                          rf'\[ok\] Would run 2 steps, {self.p4son_command} new my-feature --review, then '
-                         rf'{self.p4son_command} update my-feature --shelve\n')
+                         rf'{self.p4son_command} update my-feature\n')
         self.assertEqual(self.p4.pending, {})
 
     def test_no_commits(self):
@@ -454,14 +454,14 @@ class TestNewPerCommit(PerCommitTestCase):
         patch_steps(self, UpdateJob, fail_steps(CommandError('p4 said no')))
         self.new_fails(message=r'^p4 said no\n'
                                r'CL 101 exists. After fixing the problem, resume with: '
-                               rf'{self.p4son_command} update my-feature --shelve --per-commit$')
+                               rf'{self.p4son_command} update my-feature$')
         self.assert_at('feature', self.feature_head)
 
     def test_a_step_s_failure_its_job_reported_names_the_step_and_how_to_resume(self):
         self.p4.ignored.add('c.txt')
         out = self.new_fails(message=r'p4 did not open 1 of \d+ files in CL 101\.[^\n]*\n'
                                      r'CL 101 exists\. After fixing the problem, resume with: '
-                                     rf'{self.p4son_command} update my-feature --shelve --per-commit$')
+                                     rf'{self.p4son_command} update my-feature$')
         self.assertRegex(out, r'\n# Step 2 of 2: \w+ Replace b with c\n')
 
     def test_failure_before_the_changelist_exists_has_no_rerun_hint(self):
@@ -502,7 +502,7 @@ class TestNewPerCommitReviewTool(PerCommitTestCase):
         self.assertEqual(self.actions(), ['create', 'update'])
         self.sleep.assert_not_called()
         self.assertIn('git p4son new my-feature --review-tool my-tool, then '
-                      'git p4son update my-feature --shelve\n', out)
+                      'git p4son update my-feature\n', out)
 
     def test_a_failure_in_the_first_step_resumes_with_a_first_run(self):
         self.write_review_tool('my-tool', fail_at=1)
@@ -514,8 +514,8 @@ class TestNewPerCommitReviewTool(PerCommitTestCase):
         with self.assertRaises(CommandError) as raised:
             self.new()
         self.assertNotIn('Once the tool works', report(raised.exception))
-        self.assertIn(
-            'resume with: git p4son update my-feature --shelve --per-commit', report(raised.exception))
+        self.assertRegex(report(
+            raised.exception), 'resume with: git p4son update my-feature --shelve --message=Feature$')
 
     def test_a_tool_that_cannot_start_gives_the_resume_hint(self):
         self.write_review_tool(

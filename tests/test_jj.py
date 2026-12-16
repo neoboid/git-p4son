@@ -1144,7 +1144,7 @@ class TestJjPerCommit(JjP4RepoTestCase):
             r'\n# Step 1 of 2: ')
         self.assertRegex(out, rf'\n# Returning to jj change {change}\n(>  .*\n)*\[ok\] Files of jj change {change} back\n'
                          r'\n# Creating feat once per commit done\nCommits:\n  \w+ Change a\n  \w+ Replace b with c\n'
-                         r'\[ok\] Ran 2 steps, jj p4son new feat --review, then jj p4son update feat --shelve\n'
+                         r'\[ok\] Ran 2 steps, jj p4son new feat --review, then jj p4son update feat\n'
                          r'\n# Reconciling jj workspace\n(>  .*\n)*\[ok\] jj snapshotted the working copy\n'
                          r'\n# git p4son review done\nCreating feat once per commit\n  Commits:\n    \w+ Change a\n'
                          r'    \w+ Replace b with c\n\[ok\] Created CL 101 once per commit\n$')

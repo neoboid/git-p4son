@@ -74,16 +74,21 @@ class NewJob(Job[None]):
         return self.per_commit
 
     def command_lines(self) -> tuple[list[str], list[str]]:
-        """The new for the first commit and the update for the others, both shelving if new would, as git p4son
-        arguments for the plan and the resume hint."""
+        """The new for the first commit and the update for the others, as git p4son arguments for the plan and the
+        resume hint; the update shelves without --shelve, as the first step's shelf is recorded."""
         assert self.alias is not None
         shelve = (['--review-tool', self.review_tool] if self.review_tool is not None
                   else ['--review'] if self.review else ['--shelve'] if self.shelve else [])
         commit_list = ['--no-commit-list'] if self.no_commit_list else []
         force = ['--force'] if self.force else []
-        ignore = self._ignore_out_of_date()
-        return (['new', self.alias, *shelve, *force, *commit_list, *ignore],
-                ['update', self.alias, *(['--shelve'] if shelve else []), *commit_list, *ignore])
+        return (['new', self.alias, *shelve, *force, *commit_list, *self._ignore_out_of_date()],
+                self._update().command_line(self.alias, shelf_recorded=True))
+
+    def _update(self) -> UpdateJob:
+        """The update a per-commit run starts on each commit after the first."""
+        assert self.alias is not None
+        return UpdateJob(self.alias, no_commit_list=self.no_commit_list, shelve=self.shelves,
+                         ignore_out_of_date=self.ignore_out_of_date, per_commit_step=True)
 
     def step(self, base_name: str) -> StepJob:
         """The new a per-commit run starts on its first commit, and the update on each later one."""
@@ -93,8 +98,7 @@ class NewJob(Job[None]):
                 assert base is not None
                 return replace(self, base_branch=base, base_given=base_name, message=message or self.message,
                                message_file=None, per_commit_step=True, dry_run=False)
-            return UpdateJob(self.alias, no_commit_list=self.no_commit_list, shelve=self.shelves,
-                             ignore_out_of_date=self.ignore_out_of_date, per_commit_step=True)
+            return self._update()
         return make
 
     def _ignore_out_of_date(self) -> list[str]:
@@ -178,12 +182,14 @@ class NewJob(Job[None]):
             return f'CL {changelist} exists.'
 
         first, rest = self.command_lines()
+        # A first step that failed saved the alias before any shelf, so the update that resumes it has to shelve.
+        resume_first = self._update().command_line(alias, shelf_recorded=False)
         PerCommitJob(
             f'Creating {alias} once per commit', self.step(
                 base_name), self.base_branch,
             sleep=shelf_delay(tool) if self.shelves else None, dry_run=self.dry_run,
-            first=first, rest=rest, resume_first=rest, message=self.message, message_file=self.message_file,
-            resumable=resumable, base_to='the first step')()
+            first=first, rest=rest, message=self.message, message_file=self.message_file, resumable=resumable,
+            base_to='the first step', resume_first=resume_first)()
         if self.dry_run:
             return ok('Would create a changelist once per commit')
         changelist = saved()

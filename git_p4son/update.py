@@ -92,12 +92,13 @@ class UpdateJob(Job[None]):
             self, changelist=changelist, base_branch=base, base_given=base, message=message, message_file=None,
             review=False, review_tool=None, per_commit_step=True, dry_run=False)
 
-    def command_line(self, changelist: str) -> list[str]:
-        """The update for every commit, as a command line, for the hints that resume or rerun it."""
+    def command_line(self, changelist: str, shelf_recorded: bool) -> list[str]:
+        """The update for every commit, as a command line, for the hints that resume or rerun it; it leaves out
+        --shelve where shelf_recorded, as update shelves a CL whose record shows a shelf."""
         flags = [flag for flag, on in (
             ('--no-commit-list', self.no_commit_list),
             ('--no-edit', self.no_edit),
-            ('--shelve', self.shelve),
+            ('--shelve', self.shelve and not shelf_recorded),
             ('--ignore-out-of-date', self.ignore_out_of_date)) if on]
         return ['update', changelist, *flags]
 
@@ -226,19 +227,23 @@ class UpdateJob(Job[None]):
     def _per_commit(self, changelist: str, base_branch: str, plan: Plan | None,
                     review: Review | None) -> PerCommitJob:
         """Update the changelist once per commit it doesn't include yet, or since the base branch without a record."""
-        step = self.command_line(changelist)
+        # With a record, each step records its shelf, so the steps after the first shelve without --shelve.
+        first = self.command_line(
+            changelist, plan is not None and plan.current.shelved)
+        rest = self.command_line(changelist, plan is not None)
         # Steps name the changelist by number, as resolved once here. With a record they get no -b, so each opens
         # files from the record's base: a diff from the last included commit would replay earlier steps' changes.
         return PerCommitJob(
             f'Updating CL {changelist} once per commit', self.step(changelist),
             base_branch if plan is None else plan.after,
             sleep=_shelf_delay(review), dry_run=self.dry_run,
-            first=step, rest=step, resume_first=step, message=self.message, message_file=self.message_file,
-            base_to='every step' if plan is None else 'no step')
+            first=first, rest=rest, message=self.message, message_file=self.message_file,
+            base_to='every step' if plan is None else 'no step', resume_first=first)
 
     def _shelve_twice(self, plan: Plan, catch_up: str, changelist: str, review: Review | None) -> None:
         """Shelve at the catch-up, then at the tip, so the catch-up is a patch of its own, before the new commits'."""
-        step = self.command_line(changelist)
+        # A catch-up is only planned for a CL with a recorded shelf.
+        step = self.command_line(changelist, shelf_recorded=True)
         rerun = shlex.join(
             [*command().split(), *step, *message_args(self.message, self.message_file)])
         try:

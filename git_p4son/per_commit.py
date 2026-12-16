@@ -34,7 +34,7 @@ def _resume_hint(line: list[str], resume_after: str | None, message: str | None,
     if note is None:
         return None
     base = [] if resume_after is None else ['-b', resume_after]
-    resume = shlex.join([*command().split(), *line, '--per-commit',
+    resume = shlex.join([*command().split(), *line,
                          *message_args(message, message_file), *base])
     return f'{note} After fixing the problem, resume with: {resume}'.lstrip()
 

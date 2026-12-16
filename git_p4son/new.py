@@ -182,8 +182,8 @@ class NewJob(Job[None]):
             f'Creating {alias} once per commit', self.step(
                 base_name), self.base_branch,
             sleep=shelf_delay(tool) if self.shelves else None, dry_run=self.dry_run,
-            first=first, rest=rest, message=self.message, message_file=self.message_file, resumable=resumable,
-            base_to='the first step')()
+            first=first, rest=rest, resume_first=rest, message=self.message, message_file=self.message_file,
+            resumable=resumable, base_to='the first step')()
         if self.dry_run:
             return ok('Would create a changelist once per commit')
         changelist = saved()

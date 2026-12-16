@@ -47,6 +47,7 @@ class TestPerCommitJob(GitRepoTestCase):
         rest = list(rest)
         with captured_output() as out, in_workspace(Workspace(self.ws, GitBackend(self.ws))):
             try:
+                kwargs.setdefault('resume_first', rest)
                 PerCommitJob('Running per commit', self.make_step, base_branch, first=['update', 'first'],
                              rest=rest, message_file=message_file, resumable=resumable, **kwargs)()
             finally:
@@ -147,6 +148,18 @@ class TestPerCommitJob(GitRepoTestCase):
         self.assertTrue(report(error).endswith(
             f'resume with: git p4son update rest --per-commit -b {first}'), error)
         self.assert_at('feature', self.feature_head)
+
+    def test_a_failing_first_step_resumes_with_resume_first_when_given(self):
+        self.errors['first'] = CommandError('no')
+        main = self.git('rev-parse', 'main')
+        self.assertTrue(report(self.step_fails(resume_first=['update', 'rest', '--shelve'])).endswith(
+            f'resume with: git p4son update rest --shelve --per-commit -b {main}'))
+        self.errors.clear()
+        self.ran.clear()
+        self.errors['rest'] = CommandError('no')
+        first = self.git('rev-parse', 'HEAD~1')
+        self.assertTrue(report(self.step_fails(resume_first=['update', 'rest', '--shelve'])).endswith(
+            f'resume with: git p4son update rest --per-commit -b {first}'))
 
     def test_resumable_adds_a_note_or_stops_the_hint(self):
         self.errors['rest'] = CommandError('no')

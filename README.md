@@ -1727,8 +1727,10 @@ without reinstalling. This is also handy if you want to auto-update git-p4son wh
 git-p4son only uses Python standard library modules - no additional packages are required.
 
 Run the tests with `python -m pytest tests/` (`pip install pytest`). With `pytest-xdist` installed, add
-`-n auto --maxprocesses 8` to run them in parallel, which is about three times faster. They fail a job that breaks a
-rule of the job tree, as described in [ARCHITECTURE.md](ARCHITECTURE.md#output-and-jobs).
+`-n auto --maxprocesses 8` to run them in parallel, which is about three times faster. That runs a smoke set, which
+leaves out the jj tests, most command tests and the completion hooks in real shells; add `--full` for every test, as CI
+does. They fail a job that breaks a rule of the job tree, as described in
+[ARCHITECTURE.md](ARCHITECTURE.md#output-and-jobs).
 
 ### Git Hooks
 

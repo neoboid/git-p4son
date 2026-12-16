@@ -131,13 +131,13 @@ def require_integration_tools():
         sys.exit(1)
 
 
-def require_passing(path, what):
+def require_passing(path, what, *options):
     """Exit unless the pytest suite in path passes."""
     print(f'Running the {what}...', flush=True)
     # In parallel where pytest-xdist is installed, as CLAUDE.md runs them.
     parallel = (['-n', 'auto', '--maxprocesses', '8']
                 if importlib.util.find_spec('xdist') else [])
-    result = subprocess.run([sys.executable, '-m', 'pytest', path, '-q', *parallel],
+    result = subprocess.run([sys.executable, '-m', 'pytest', path, '-q', *parallel, *options],
                             cwd=ROOT)
     if result.returncode != 0:
         print(f'Error: the {what} failed. Fix them before releasing.',
@@ -185,7 +185,7 @@ def prepare(args):
 
     # Safety: the unit tests and the integration scenarios must pass
     require_integration_tools()
-    require_passing('tests/', 'unit tests')
+    require_passing('tests/', 'unit tests', '--full')
     require_passing('integration/', 'integration scenarios')
 
     # Update files

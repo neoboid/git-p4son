@@ -204,10 +204,15 @@ REQUIRED: set[str] = set()
 
 
 def requires(name: str) -> Callable[[_TestClass], _TestClass]:
-    """Skip a test class when the program name is not installed, unless the run requires it, to fail instead."""
+    """Skip a test class when the program name is not installed, unless the run requires it, to fail instead.
+
+    The class's required_tools attribute names the programs it needs, which in_default_run reads.
+    """
     assert name in TOOLS
 
     def decorate(test_class: _TestClass) -> _TestClass:
+        setattr(test_class, 'required_tools', frozenset(
+            {*getattr(test_class, 'required_tools', ()), name}))
         if shutil.which(name) or name in REQUIRED:
             return test_class
         return unittest.skip(f'{name} is not installed')(test_class)
@@ -1325,3 +1330,17 @@ def on_jj(test_class: type[_GitRepoTest], skip: dict[str, str] | None = None) ->
         'build_workspace': build_workspace, '__module__': test_class.__module__,
         **{name: skipped(reason) for name, reason in (skip or {}).items()}}))
     return requires_jj(copy)
+
+
+def in_default_run(test_class: type | None, smoke: bool) -> bool:
+    """Whether a test runs without --full: none that needs jj or a shell, a command test only when marked smoke."""
+    if test_class is None:
+        return True
+    if getattr(test_class, 'required_tools', ()):
+        return False
+    return smoke or not issubclass(test_class, P4RepoTestCase)
+
+
+def names_tests(args: list[str]) -> bool:
+    """Whether a pytest run names a test file or a test, which it then runs whatever the default run leaves out."""
+    return any('::' in arg or os.path.isfile(arg) for arg in args)

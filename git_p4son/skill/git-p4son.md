@@ -285,7 +285,7 @@ after fixing it, run the same command again, which skips the commits that worked
   before moving it after them with a rebase.
 - **After amending or squashing into an included commit**, such as `jj squash` into a reviewed change, `update` sees
   nothing new there, but it opens every file since the base, so the amend's files are opened.
-- **After a sync**, `update --shelve` may insert an empty commit, "Rebase onto CL N", after the included commits, so
+- **After a sync**, `update` may insert an empty commit, "Rebase onto CL N", after the included commits, so
   the sync's changes get a patch of their own. That's expected: leave it on the branch.
 - **A CL whose alias records nothing**, made by `alias new` or an older git-p4son, needs the range: count the new
   commits by comparing the commit list in `p4 describe -s <CL>` with `git log --oneline main..`, then run
@@ -313,7 +313,7 @@ asset into the CL and shelve once more. The asset then arrives as its own patch,
 
 ```sh
 p4 reopen -c $(git p4son alias show) <asset>
-git p4son update --shelve
+git p4son update
 ```
 
 Moving the asset is a P4V step for the user if they prefer; it is not a file git-p4son manages.

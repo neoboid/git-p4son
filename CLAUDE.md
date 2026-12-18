@@ -90,7 +90,8 @@ workspace, opening the run's log file in `.git-p4son/logs`, running the rest in 
 (`jobs.in_workspace`), checking no interrupted sync waits to be finished (`check_no_interrupted_sync`) and the change
 contains the sync branch's tip when the parser's `needs_clean` says so (the backend's `check_on_sync_tip`), resolving
 the `branch` keyword to an alias, reading `-F` message files, taking `new`'s and `review`'s base from the backend's
-`implicit_base` when `-b` is left out (their parsers set `implicit_base`) and checking it contains the sync branch's tip
+`implicit_base` when `-b` is left out (their parsers set `implicit_base`; `update`, with `defers_base`, takes it itself
+without a record) and checking it contains the sync branch's tip
 and is below the change (`check_base`, which `update` calls itself for the base its alias records), deriving a message
 from HEAD, checking the workspace is clean once when the parser's `needs_clean` says so (`check_clean_workspace`), and
 ending a dry run with "Dry run, nothing changed". The root job reports a failure, and `main` turns it into an exit code,

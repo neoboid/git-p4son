@@ -412,7 +412,7 @@ Examples:
         'for edit, and shelves the changelist again if it has a shelf.'
     )
     update_parser.set_defaults(
-        func=update_command, needs_clean=_needs_clean_to_edit)
+        func=update_command, needs_clean=_needs_clean_to_edit, defers_base=True)
     _add_branch_keyword_arg(update_parser, 'changelist',
                             'Changelist number or named alias to update')
     _add_message_args(
@@ -423,7 +423,8 @@ Examples:
     _add_base_branch(
         update_parser, 'Without a record, where the commits to fold in and the files to open start; with one, only '
         'a new base when the one the CL\'s alias records no longer resolves',
-        'Without a record it defaults to HEAD~1, or with the jj backend the parent of the jj change')
+        'Without a record it defaults to the nearest branch below the current one, or with the jj backend the '
+        'nearest bookmark below the change; where that gives no one base, update says so and asks for -b')
     _add_dry_run(
         update_parser, 'Pretend and print what would be done, but do not execute')
     update_parser.add_argument(
@@ -882,8 +883,8 @@ def _always(args: argparse.Namespace) -> bool:
 
 
 def resolves_base(args: argparse.Namespace) -> bool:
-    """Whether the command line resolves -b, as for every command that has it."""
-    return hasattr(args, 'base_branch')
+    """Whether the command line resolves -b; a parser with defers_base leaves a missing one to its command."""
+    return hasattr(args, 'base_branch') and not (args.base_branch is None and getattr(args, 'defers_base', False))
 
 
 def _needs_clean_to_edit(args: argparse.Namespace) -> bool:

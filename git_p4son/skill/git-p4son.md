@@ -287,10 +287,10 @@ after fixing it, run the same command again, which skips the commits that worked
   nothing new there, but it opens every file since the base, so the amend's files are opened.
 - **After a sync**, `update` may insert an empty commit, "Rebase onto CL N", after the included commits, so
   the sync's changes get a patch of their own. That's expected: leave it on the branch.
-- **A CL whose alias records nothing**, made by `alias new` or an older git-p4son, needs the range: count the new
-  commits by comparing the commit list in `p4 describe -s <CL>` with `git log --oneline main..`, then run
-  `git p4son update -b HEAD~2 --shelve`, replacing 2 with the number: without a record, `update` shelves only
-  with `--shelve`.
+- **A CL whose alias records nothing**, made by `alias new` or an older git-p4son, takes every commit since the
+  branch below, as `new` does, and would shelve each again. For only the new ones, count them by comparing the commit
+  list in `p4 describe -s <CL>` with `git log --oneline main..`, then run `git p4son update -b HEAD~2 --shelve`,
+  replacing 2 with the number: without a record, `update` shelves only with `--shelve`.
 
 To reword the description, `-F FILE` or `-m MESSAGE` replaces everything above the commit list. Add `--no-edit` to
 change only the description and leave the files alone. `--no-commit-list` leaves the commit list as it is.

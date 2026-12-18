@@ -128,7 +128,7 @@ while it waits, work continues on B locally.
 
 ```sh
 git checkout -b feature-a main      # commit part A
-git p4son review -F /tmp/a.txt -b main
+git p4son review -F /tmp/a.txt
 git checkout -b feature-b           # on top of feature-a, commit part B while A is in review
 ```
 
@@ -148,7 +148,7 @@ git checkout -b feature-b           # on top of feature-a, commit part B while A
   ```sh
   git checkout feature-c && git rebase --update-refs --onto main feature-a
   git branch -D feature-a && git p4son alias delete feature-a
-  git checkout feature-b && git p4son review -F /tmp/b.txt -b main
+  git checkout feature-b && git p4son review -F /tmp/b.txt
   ```
 
 ## Syncing
@@ -223,14 +223,14 @@ for the whole change. The alias records which, and later updates follow it.
    it, which helps when summarising the branch.
 2. Preview the full description and the files the CL would get, then the steps, one per commit:
    ```sh
-   git p4son new -F /tmp/my-feature.txt -b main --dry-run
-   git p4son review -F /tmp/my-feature.txt -b main --dry-run
+   git p4son new -F /tmp/my-feature.txt --dry-run
+   git p4son review -F /tmp/my-feature.txt --dry-run
    ```
    The `new` preview lacks the `#review` line the real review ends the description with, and fails if the branch's
    alias already exists.
 3. Run it:
    ```sh
-   git p4son review -F /tmp/my-feature.txt -b main
+   git p4son review -F /tmp/my-feature.txt
    ```
 4. Report the CL to the user: `git p4son alias show`. Within seconds Swarm replaces `#review` in the description
    with `#review-<id>`, so `p4 describe -s <CL>` shows the review id too.
@@ -251,8 +251,8 @@ Notes:
 To create a CL without the per-commit steps, use `new` without shelving, or with `--no-per-commit`:
 
 ```sh
-git p4son new -F /tmp/my-feature.txt -b main            # CL with all files changed since main, not shelved
-git p4son new -F /tmp/my-feature.txt -b main --review --no-per-commit   # one shelf, and a Swarm review
+git p4son new -F /tmp/my-feature.txt                    # CL with all files changed since main, not shelved
+git p4son new -F /tmp/my-feature.txt --review --no-per-commit   # one shelf, and a Swarm review
 ```
 
 To put a CL made without `--review` up for review later, run `git p4son update --review` on it: it adds the

@@ -675,12 +675,12 @@ below the change.
 
 **Examples:**
 ```sh
-git p4son new -m "Add feature" -b main
-git p4son new -m "Fix bug" myalias -b main
-git p4son new -m "Fix bug" --no-alias -b HEAD~1
-git p4son new -m "New feature" --review -b main
-git p4son new -m "New feature" --shelve -b main   # a shelf per commit, without a Swarm review
-git p4son new -m "New feature" --review --no-per-commit -b main   # one shelf for the whole change
+git p4son new -m "Add feature"
+git p4son new -m "Fix bug" myalias
+git p4son new -m "Fix bug" --no-alias
+git p4son new -m "New feature" --review
+git p4son new -m "New feature" --shelve   # a shelf per commit, without a Swarm review
+git p4son new -m "New feature" --review --no-per-commit   # one shelf for the whole change
 ```
 
 Opening files requires a clean git workspace, untracked files included; `new` refuses to run otherwise. It also
@@ -753,7 +753,7 @@ git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRA
 git p4son update              # fold the new commits into the changelist, and re-shelve it if it has a shelf
 git p4son update --shelve     # shelve a changelist that has no shelf yet, a shelf per new commit
 git p4son update --no-shelve  # update a shelved changelist without shelving, such as to build and test first
-git p4son update --shelve --no-per-commit   # one shelf for the new commits, and for later updates too
+git p4son update --no-per-commit   # one shelf for the new commits, and for later updates too
 git p4son update --review     # put a changelist made without --review up for review
 git p4son update 12345
 git p4son update -F description.txt   # replace the message, e.g. after review feedback
@@ -907,16 +907,13 @@ git p4son review [-b BASE_BRANCH] [alias] [-m <message> | -F <file>] [--force] [
 **Examples:**
 ```sh
 # Review all commits since main (alias defaults to branch name)
-git p4son review -m "Add my feature" -b main
-
-# Review a branch's only commit: HEAD~1 is main's commit, so the alias records main
-git p4son review -m "Fix bug" -b HEAD~1
+git p4son review -m "Add my feature"
 
 # Preview the steps without running them
-git p4son review -m "Add my feature" -b main --dry-run
+git p4son review -m "Add my feature" --dry-run
 
 # Take a multi-line description from a file
-git p4son review -F description.txt -b main
+git p4son review -F description.txt
 ```
 
 `review` checks out the first commit since the base branch and runs `git p4son new --review` on it, then checks out
@@ -1455,7 +1452,7 @@ backend = "git"   # "auto" (the default), "git" or "jj"
 ```
 
 ```sh
-git p4son --backend git new -b main
+git p4son --backend git new
 ```
 
 `jj` outside a jj workspace is an error. In a jj workspace, the jj backend refuses to run when jj is missing or
@@ -1507,7 +1504,7 @@ jj p4son sync                # From any change: syncs main, then rebases your ch
 jj new main -m "Fix login"
 # Edit files
 jj bookmark create fix-login
-jj p4son new -b main --review
+jj p4son new --review
 # Edit more files
 jj p4son update
 ```
@@ -1620,7 +1617,7 @@ the end, also when a step fails, so jj sees no change. Untracked and ignored fil
 start if files changed after jj's snapshot, as the checkouts would overwrite them:
 
 ```sh
-git p4son review -b main
+git p4son review
 git p4son update
 ```
 

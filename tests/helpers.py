@@ -116,7 +116,7 @@ def cli_args(argv: list[str], **overrides: Any) -> argparse.Namespace:
 
     An override the command has no argument for raises AttributeError, so tests follow renames."""
     from git_p4son.git_backend import GitBackend
-    from git_p4son.cli import create_parser
+    from git_p4son.cli import create_parser, resolves_base
     args = create_parser().parse_args(argv)
     args.workspace_dir = '/ws'
     args.invocation_dir = None
@@ -129,7 +129,7 @@ def cli_args(argv: list[str], **overrides: Any) -> argparse.Namespace:
         args.invocation_dir = args.workspace_dir
     if args.backend is None:
         args.backend = GitBackend(args.workspace_dir)
-    if hasattr(args, 'base_branch'):
+    if resolves_base(args):
         args.base_given = args.base_branch
         # The workspace may be fake, so git doesn't look the base up, as a commit or as a branch. Quiet, as the
         # command line resolves it under a heading of its own.

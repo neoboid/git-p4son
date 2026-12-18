@@ -26,7 +26,8 @@ from .alias import (
 )
 from .init import init_command
 from .common import CommandError
-from .git import branch_name, get_workspace_dir
+from .base import resolve_base
+from .git import get_workspace_dir
 from .jobs import Result, Workspace, failure_report, in_workspace, reported, job, ok, run_job, warn, workspace
 from .config import ConfigError, ensure_config_dir, get_choice, get_setting, is_set_up
 from .log import OUTPUT_MODES, OutputMode, log
@@ -820,7 +821,7 @@ def _run_in_workspace(args: argparse.Namespace) -> int:
     if _needs_clean(args):
         check_no_interrupted_sync(args.workspace_dir)
         backend.check_on_sync_tip()
-    if hasattr(args, 'base_branch'):
+    if resolves_base(args):
         args.base_branch, args.base_given = resolve_base(
             args.base_branch, getattr(args, 'implicit_base', False))
 
@@ -857,25 +858,6 @@ def find_workspace() -> Result[str]:
     return ok(workspace_dir, workspace_dir, workspace=workspace_dir)
 
 
-@job('Resolving base')
-def resolve_base(given: str | None, implicit: bool) -> Result[tuple[str, str | None]]:
-    """The base as the backend resolves it, jj to a commit and git a branch to its full ref, and as given, which new
-    records and update checks for; an implicit base is the backend's, below the change, and checked here."""
-    backend = workspace().backend
-    note = ''
-    if given is None and implicit:
-        given = backend.implicit_base()
-        note = f' (nearest {backend.words.branch} below)'
-    base: str = backend.resolve_base(given)
-    # update checks the base it takes from the alias's record, once it has read it.
-    if implicit:
-        assert given is not None
-        backend.check_base(base, given)
-    resolved = branch_name(base)
-    shown = resolved if given in (None, resolved) else f'{given} -> {resolved}'
-    return ok(f'{shown}{note}', (base, given), base=base, given=given)
-
-
 @job('Reading message from file')
 def read_message(path: str) -> Result[str]:
     try:
@@ -897,6 +879,11 @@ def message_from_head(source: str) -> Result[str]:
 def _always(args: argparse.Namespace) -> bool:
     """For new and review, which always open files."""
     return True
+
+
+def resolves_base(args: argparse.Namespace) -> bool:
+    """Whether the command line resolves -b, as for every command that has it."""
+    return hasattr(args, 'base_branch')
 
 
 def _needs_clean_to_edit(args: argparse.Namespace) -> bool:

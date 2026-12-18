@@ -339,6 +339,8 @@ aliases. A switch for the test runs is a pytest option, such as `--require` or `
 
 ## Shared modules
 
+- **`base.py`** - `resolve_base`, the `Resolving base` job, which `cli` runs for every command with `-b`.
+
 - **`backend.py`** - The backend: what a command asks of the tool holding the change, as the `Backend` interface: the
   commit to read the change from (`revision`), the base (`resolve_base`, None for the default, and `implicit_base`, the
   one `new` and `review` take without `-b`), the alias the branch or bookmark suggests, the jj change aliases record

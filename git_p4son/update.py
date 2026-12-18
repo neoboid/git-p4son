@@ -8,6 +8,7 @@ from .changelist_store import Record, Review, find_per_commit, find_record, find
     load_changelist_alias, record_review_tool, set_per_commit, update_record
 from .common import CommandError
 from .git import get_commits_since, get_head_subject, resolve_commit
+from .base import resolve_base
 from .included import Plan, catch_up_subject, included_count, plan_update, resolve_recorded_base
 from .lib import add_review_keyword, check_at_latest_revision, check_own_pending, edit_and_shelve, has_review_keyword, \
     update_changelist
@@ -46,8 +47,8 @@ def _new_commits(plan: Plan | None, no_edit: bool) -> list[str] | None:
 class UpdateJob(Job[None]):
     """Update an existing changelist from the git change: the update command, as a job of its options.
 
-    base_branch is resolved, by the backend, and base_given as typed, for messages. shelve and per_commit are None
-    unless given."""
+    base_branch is resolved, by the backend, and base_given as typed, for messages; without -b both are None, and a CL
+    without a record takes the nearest branch below. shelve and per_commit are None unless given."""
     changelist: str
     base_branch: str | None = None
     base_given: str | None = None
@@ -160,8 +161,9 @@ class UpdateJob(Job[None]):
         given = None if self.base_given is None or base_branch is None else (
             self.base_given, base_branch)
         if found is None:
-            assert base_branch is not None, 'without a record, the command line gives the base'
-            if self.checks_base:
+            if base_branch is None:
+                base_branch, _ = resolve_base(None, implicit=True)
+            elif self.checks_base:
                 check_base(base_branch, self.base_given or base_branch)
             if self.shelve:
                 check_latest(None if self.no_edit else base_branch)

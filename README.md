@@ -720,10 +720,10 @@ git p4son update [changelist] [-m <message> | -F <file>] [--base-branch BASE_BRA
   kept and updated as usual, and so is a Swarm `#review` keyword on a line of its own at the end of the description
 - `-F, --file FILE`: Like `-m`, but read the message from a file. The message may span multiple lines
 - `-b, --base-branch BASE_BRANCH`: For a changelist without a record, where the commits to fold in and the files to
-  open start, `HEAD~1` by default. With a record, `update` opens every file since the base it records, so it takes
-  `-b` only when that base no longer resolves, as a deleted branch or an abandoned or divergent jj change. `update`
-  refuses without `-b` then, and with it records the new base, as `new` does. That base has to sit below the
-  changelist's first commit
+  open start, by default the nearest branch or bookmark below, as for `new`. With a record, `update` opens every file
+  since the base it records, so it takes `-b` only when that base no longer resolves, as a deleted branch or an
+  abandoned or divergent jj change. `update` refuses without `-b` then, and with it records the new base, as `new`
+  does. That base has to sit below the changelist's first commit
 - `-n, --dry-run`: Pretend and print what would be done, but do not execute. Ends with `Dry run, nothing changed`
 - `--no-commit-list`: Leave the enumerated commit list as it is. Without `-m` or `-F` the description is not
   touched at all
@@ -789,17 +789,19 @@ insert.
 #### Changelists without a record
 
 For a changelist whose alias records no commits, made by `alias new` or an older git-p4son, or one named by a number
-no alias holds, `update` takes the commits since `-b`, `HEAD~1` by default. Their entries replace the ones in the
-commit list with the same subject, the others are appended, and the list is renumbered.
+no alias holds, `update` takes the commits since `-b`, by default the nearest branch or bookmark below, as `new`
+does. Their entries replace the ones in the commit list with the same subject, the others are appended, and the list
+is renumbered.
 
 #### One update per commit
 
 When it shelves, unless the changelist is shelved once for the whole change, `update` checks out each new commit in
 turn, oldest first, updates the changelist on it, and returns to where you started. Each commit gets a shelf of its
 own, so it shows up as its own patch in the review. With Swarm, steps sleep 5 seconds between them to give
-Perforce/Swarm time to process each shelf; another review tool runs once per step instead. Without a record, give the
-range with `-b`, such as `-b HEAD~2` for the last two commits; with one, `-b` is refused, as it would shelve included
-commits again. `-m`/`-F` applies to the first step only, and `--dry-run` prints the steps, one per commit.
+Perforce/Swarm time to process each shelf; another review tool runs once per step instead. Without a record, the
+steps are the commits since the branch below, or since `-b`, such as `-b HEAD~2` for the last two; with one, `-b` is
+refused, as it would shelve included commits again. `-m`/`-F` applies to the first step only, and `--dry-run` prints
+the steps, one per commit.
 
 With one new commit or none, or without shelving, or with `--no-edit`, `update` makes one pass, whatever the
 setting.
@@ -1478,7 +1480,7 @@ With the jj backend in a jj workspace:
   marked `(gone)` once jj no longer has it.
 - The default message is the first line of the change's description. Use `jj describe`, `-m` or `-F`.
 - `-b/--base-branch` takes a jj revision that resolves to one change, such as a bookmark, change ID or commit ID.
-  Where it has a default, it's the change's parent rather than git's `HEAD~1`. `new` and `review` record it as a
+  `list-changes`'s default is the change's parent rather than git's `HEAD~1`. `new` and `review` record it as a
   bookmark when it names one or resolves to a commit exactly one points at, and as its change ID when it has none, so
   a local change kept under a stack, never submitted, can be the base. Several bookmarks at it is an error.
 - `new` and `update` use jj's snapshot of the working copy, check that it did not change while git-p4son took the

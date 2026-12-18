@@ -64,6 +64,13 @@ class UpdateTestCase(P4RepoTestCase):
         self.edit('c.txt', 'c2\n')
         self.commit('Change c')
 
+    def create_branch(self, name, revision):
+        """A branch, or with jj a bookmark, called name at revision."""
+        if isinstance(self, JjTestCase):
+            self.jj('bookmark', 'create', name, '-r', revision)
+        else:
+            self.git('branch', name, revision)
+
 
 class TestUpdate(UpdateTestCase):
     @pytest.mark.smoke
@@ -362,6 +369,56 @@ class TestUpdatePerCommit(UpdateTestCase):
         # Only reads: whether the CL is the user's, and its files are at the latest revision.
         self.assertEqual([call for call in self.p4.calls if call[0]
                          != '-ztag' and call[:2] != ['-x', '-']], [])
+
+
+class TestUpdateWithoutRecordBase(UpdateTestCase):
+    """update of CL 101 without -b, its alias holding no record: the base is the nearest branch below, as for new."""
+
+    def setUp(self):
+        super().setUp()
+        save_changelist_alias('feat', '101', self.ws, force=True)
+        start_patch(self, 'git_p4son.per_commit.time.sleep')
+        self.p4.pending['101'] = ['Feature']
+        self.p4.opened.clear()
+
+    def test_takes_every_commit_since_the_branch_below(self):
+        out = self.update('--no-per-commit')
+        self.assertEqual(self.p4.pending['101'], FEATURE_DESCRIPTION)
+        self.assertEqual(self.p4.opened, FEATURE_OPENED)
+        branch = 'bookmark' if isinstance(self, JjTestCase) else 'branch'
+        self.assertRegex(out, rf'\[ok\] main .*\(nearest {branch} below\)')
+
+    def test_shelves_once_per_commit_since_the_branch_below(self):
+        self.update('--shelve')
+        self.assertEqual(len(self.shelves()), 2)
+        self.assertEqual(self.p4.pending['101'], FEATURE_DESCRIPTION)
+
+    def test_two_branches_on_the_nearest_commit_need_b(self):
+        change_a = self.git('rev-parse', 'HEAD~1')
+        for name in ('low', 'also'):
+            self.create_branch(name, change_a)
+        self.update_fails(
+            message='-b is required, as also, low are the nearest')
+        self.assertEqual(self.p4.pending['101'], ['Feature'])
+
+
+class TestUpdateWithRecordBase(UpdateTestCase):
+    def setUp(self):
+        super().setUp()
+        change_a = self.git('rev-parse', 'HEAD~1')
+        for name in ('low', 'also'):
+            self.create_branch(name, change_a)
+        self.commit_change_c()
+
+    def test_a_record_needs_no_one_branch_below(self):
+        self.assertNotIn('nearest', self.update())
+        self.assertEqual(self.p4.pending['101'],
+                         FEATURE_DESCRIPTION + ['3. Change c'])
+
+    def test_the_command_line_leaves_the_base_to_update(self):
+        self.assertNotIn('Resolving base', self.p4son('update', '101'))
+        self.assertEqual(self.p4.pending['101'],
+                         FEATURE_DESCRIPTION + ['3. Change c'])
 
 
 class TestUpdatePerCommitByDefault(UpdateTestCase):
@@ -1101,6 +1158,8 @@ class TestUpdateIncludedGitRewrites(IncludedTestCase):
 TestUpdateIncludedOnJj = on_jj(TestUpdateIncluded)
 TestUpdateBaseBelowTheSyncTipOnJj = on_jj(TestUpdateBaseBelowTheSyncTip)
 TestUpdatePerCommitOnJj = on_jj(TestUpdatePerCommit)
+TestUpdateWithoutRecordBaseOnJj = on_jj(TestUpdateWithoutRecordBase)
+TestUpdateWithRecordBaseOnJj = on_jj(TestUpdateWithRecordBase)
 TestUpdateOutOfDateOnJj = on_jj(TestUpdateOutOfDate)
 
 if __name__ == '__main__':

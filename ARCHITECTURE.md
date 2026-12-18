@@ -138,7 +138,8 @@ aliases. A switch for the test runs is a pytest option, such as `--require` or `
 
 - **`update.py`** - Updates an existing changelist, named by number or alias, once `check_own_pending` accepts it (once
   per per-commit run, not in its steps). With a record (`find_record`), it folds in the commits after the included
-  ones, through `included.plan_update`, appending their subjects; without one, it merges the commits since `-b` into its
+  ones, through `included.plan_update`, appending their subjects; without one, it merges the commits since `-b`, else
+  since the backend's `implicit_base` (`base.resolve_base`, left to it as its parser sets `defers_base`), into its
   description by subject (`update_changelist`). Then `edit_and_shelve`, after a shelve the review tool an alias records
   for the CL (`find_review`, looked up once and checked before shelving), through `push_review`, and the record's new
   count. It opens files from the record's base commit, where the branch leaves the depot: a diff from the last included
@@ -339,12 +340,14 @@ aliases. A switch for the test runs is a pytest option, such as `--require` or `
 
 ## Shared modules
 
-- **`base.py`** - `resolve_base`, the `Resolving base` job, which `cli` runs for every command with `-b`.
+- **`base.py`** - `resolve_base`, the `Resolving base` job, which `cli` runs for every command with `-b`, and `update`
+  for a CL without a record.
 
 - **`backend.py`** - The backend: what a command asks of the tool holding the change, as the `Backend` interface: the
   commit to read the change from (`revision`), the base (`resolve_base`, None for the default, and `implicit_base`, the
-  one `new` and `review` take without `-b`), the alias the branch or bookmark suggests, the jj change aliases record
-  (`change_id`, `existing_changes`), the default message, the clean check (`check_clean`, which sync shares), the check
+  one `new` and `review` take without `-b`, and `update` for a CL without a record), the alias the branch or bookmark
+  suggests, the jj change aliases record (`change_id`, `existing_changes`), the default message, the clean check
+  (`check_clean`, which sync shares), the check
   that the sync branch exists and the change contains its tip, with no merge above it (`check_on_sync_tip`), the check
   that a base contains it too and is below the change (`check_base`), `-b` completions, `checkouts` for the per-commit
   loop, sync's commits (`prepare_sync`, `start_sync`, `commit_sync`), a resume's check of where the interrupted sync

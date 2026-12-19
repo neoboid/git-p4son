@@ -162,7 +162,7 @@ class UpdateJob(Job[None]):
             self.base_given, base_branch)
         if found is None:
             if base_branch is None:
-                base_branch, _ = resolve_base(None, implicit=True)
+                base_branch, _ = resolve_base(None, 'nearest', check=False)
             elif self.checks_base:
                 check_base(base_branch, self.base_given or base_branch)
             if self.shelve:

@@ -823,8 +823,9 @@ def _run_in_workspace(args: argparse.Namespace) -> int:
         check_no_interrupted_sync(args.workspace_dir)
         backend.check_on_sync_tip()
     if resolves_base(args):
+        implicit = getattr(args, 'implicit_base', False)
         args.base_branch, args.base_given = resolve_base(
-            args.base_branch, getattr(args, 'implicit_base', False))
+            args.base_branch, 'nearest' if implicit else 'parent', check=implicit)
 
     if getattr(args, 'no_alias', False):
         args.alias = None

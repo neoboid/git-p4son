@@ -47,10 +47,9 @@ def _new_commits(plan: Plan | None, no_edit: bool) -> list[str] | None:
 class UpdateJob(Job[None]):
     """Update an existing changelist from the git change: the update command, as a job of its options.
 
-    base_branch is resolved, by the backend, and base_given as typed, for messages; without -b both are None, and a CL
-    without a record takes the nearest branch below. shelve and per_commit are None unless given."""
+    base_given is -b as typed, None without one, which a CL without a record takes as the nearest branch below, or for
+    a per-commit run's steps the base resolved. shelve and per_commit are None unless given."""
     changelist: str
-    base_branch: str | None = None
     base_given: str | None = None
     message: str | None = None
     message_file: str | None = None
@@ -68,10 +67,8 @@ class UpdateJob(Job[None]):
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> 'UpdateJob':
-        return cls(args.changelist, args.base_branch,
-                   getattr(
-                       args, 'base_given', None), args.message, args.file, args.no_commit_list, args.no_edit,
-                   args.shelve, args.review or args.review_tool is not None, args.review_tool,
+        return cls(args.changelist, args.base_branch, args.message, args.file, args.no_commit_list,
+                   args.no_edit, args.shelve, args.review or args.review_tool is not None, args.review_tool,
                    args.ignore_out_of_date, args.per_commit, dry_run=args.dry_run)
 
     @property
@@ -90,7 +87,7 @@ class UpdateJob(Job[None]):
     def step(self, changelist: str) -> StepJob:
         """The update a per-commit run starts for each commit, with its base and message."""
         return lambda number, base, message: replace(
-            self, changelist=changelist, base_branch=base, base_given=base, message=message, message_file=None,
+            self, changelist=changelist, base_given=base, message=message, message_file=None,
             review=False, review_tool=None, per_commit_step=True, dry_run=False)
 
     def command_line(self, changelist: str, shelf_recorded: bool) -> list[str]:
@@ -110,9 +107,11 @@ class UpdateJob(Job[None]):
         # A per-commit run checks once, before its steps.
         if not self.per_commit_step:
             check_pending(changelist, workspace_dir)
-            if self.per_commit is not None and not self.dry_run:
-                set_per_commit(changelist, self.per_commit, workspace_dir)
         found = find_record(changelist, workspace_dir)
+        # Before anything is recorded or asked.
+        base_branch = self._base(found is None)
+        if not self.per_commit_step and self.per_commit is not None and not self.dry_run:
+            set_per_commit(changelist, self.per_commit, workspace_dir)
         update, new_review = self, None
         if self.review:
             if self.shelve is False:
@@ -121,15 +120,16 @@ class UpdateJob(Job[None]):
             new_review = choose_review_tool(changelist, self.review_tool)
             update = replace(self, shelve=True)
         if update.shelve is not None:
-            return update._update(changelist, found, by_default=False, new_review=new_review)
+            return update._update(changelist, found, base_branch, by_default=False, new_review=new_review)
         # A CL that has a shelf is shelved again, as the record knows: --no-edit changes only the description.
         shelved = found is not None and found[1].shelved and not self.no_edit
-        return replace(self, shelve=shelved)._update(changelist, found, by_default=shelved)
+        return replace(self, shelve=shelved)._update(changelist, found, base_branch, by_default=shelved)
 
-    def _update(self, changelist: str, found: tuple[str, Record] | None, by_default: bool,
+    def _update(self, changelist: str, found: tuple[str, Record] | None, base_branch: str | None, by_default: bool,
                 new_review: str | None = None) -> Result[None]:
-        """Update changelist, with its alias and record, if any, shelving as self.shelve says, by_default if it
-        shelves without being asked, and making it a review in new_review, if any, once the checks passed."""
+        """Update changelist, with its alias and record, if any, from base_branch, None for the record's, shelving as
+        self.shelve says, by_default if it shelves without being asked, and making it a review in new_review, if any,
+        once the checks passed."""
         assert self.shelve is not None, 'run resolves it'
         workspace_dir, backend = workspace().dir, workspace().backend
         per_commit = self._shelves_per_commit(changelist)
@@ -157,14 +157,10 @@ class UpdateJob(Job[None]):
             return review if self.dry_run else find_review(changelist, workspace_dir)
 
         plan = None
-        base_branch = self.base_branch
         given = None if self.base_given is None or base_branch is None else (
             self.base_given, base_branch)
         if found is None:
-            if base_branch is None:
-                base_branch, _ = resolve_base(None, 'nearest', check=False)
-            elif self.checks_base:
-                check_base(base_branch, self.base_given or base_branch)
+            assert base_branch is not None
             if self.shelve:
                 check_latest(None if self.no_edit else base_branch)
             # As with a record: with one commit or none, one pass does what's asked.
@@ -225,6 +221,17 @@ class UpdateJob(Job[None]):
         if self.per_commit_step or not self.shelve or self.no_edit:
             return False
         return self.per_commit if self.per_commit is not None else find_per_commit(changelist, workspace().dir)
+
+    def _base(self, unrecorded: bool) -> str | None:
+        """The base resolved, or None to plan from the record's."""
+        if self.per_commit_step:
+            return self.base_given
+        if self.base_given is None and not unrecorded:
+            return None
+        # Planning checks a recorded base.
+        base: str = resolve_base(
+            self.base_given, 'nearest', check=unrecorded and self.checks_base)[0]
+        return base
 
     def _per_commit(self, changelist: str, base_branch: str, plan: Plan | None,
                     review: Review | None) -> PerCommitJob:
@@ -312,12 +319,6 @@ def resolve_alias(alias: str, workspace_dir: str) -> Result[str]:
 def check_pending(changelist: str, workspace_dir: str) -> Result[None]:
     check_own_pending(changelist, workspace_dir)
     return ok('Pending, yours and on this client')
-
-
-@job('Checking the base {name}')
-def check_base(base_branch: str, name: str) -> Result[None]:
-    workspace().backend.check_base(base_branch, name)
-    return ok('Below the change, and on the sync branch or above it')
 
 
 @job('Updating description for CL {changelist}')

@@ -6,7 +6,7 @@ import os
 import signal
 import sys
 from importlib.resources import files
-from typing import cast
+from typing import Literal, cast
 from . import CONFIG_DIR, __version__, jj
 from .backend import BACKENDS, open_backend, resolve_branch_keyword
 from .cherry_pick import cherry_pick_command
@@ -37,17 +37,22 @@ from .sync_progress import check_no_interrupted_sync
 from .writable import writable_command
 
 
-def _add_base_branch(parser: argparse.ArgumentParser, help: str, default_help: str | None = None) -> None:
-    """Add -b/--base-branch, defaulting to None, which run_command resolves to the backend's default.
+# What -b defaults to: the nearest branch or bookmark below, where a given base is checked too; the change's parent;
+# or whatever the command decides, which then resolves -b itself.
+BaseDefault = Literal['nearest', 'parent', 'command']
 
-    Without default_help, the backend's implicit_base is the default, which run_command takes."""
-    if default_help is None:
+
+def _add_base_branch(parser: argparse.ArgumentParser, help: str, default: BaseDefault,
+                     default_help: str | None = None) -> None:
+    """Add -b/--base-branch, defaulting to None, which run_command resolves to default, unless default leaves it
+    to the command."""
+    parser.set_defaults(base_default=default)
+    if default == 'nearest':
         parser.add_argument('-b', '--base-branch',
                             help=f'{help}: a branch or bookmark, or a commit one points at, which the alias records. '
                             'Defaults to the nearest branch below the current one, or with the jj backend the nearest '
                             'bookmark below the change. Where that gives no one base, the command says so and asks '
                             'for -b')
-        parser.set_defaults(implicit_base=True)
         return
     parser.add_argument('-b', '--base-branch', help=f'{help}. {default_help}')
 
@@ -107,7 +112,7 @@ def _add_new_args(parser: argparse.ArgumentParser) -> None:
              'in .git-p4son/config.toml. Implies --review'
     )
     _add_base_branch(
-        parser, 'The base the change starts from, for enumerating commits and finding changed files')
+        parser, 'The base the change starts from, for enumerating commits and finding changed files', 'nearest')
     _add_branch_keyword_arg(parser, 'alias',
                             'Alias name to save the new changelist number under')
     parser.add_argument(
@@ -412,7 +417,7 @@ Examples:
         'for edit, and shelves the changelist again if it has a shelf.'
     )
     update_parser.set_defaults(
-        func=update_command, needs_clean=_needs_clean_to_edit, defers_base=True)
+        func=update_command, needs_clean=_needs_clean_to_edit)
     _add_branch_keyword_arg(update_parser, 'changelist',
                             'Changelist number or named alias to update')
     _add_message_args(
@@ -422,7 +427,7 @@ Examples:
         'with the contents of the given file')
     _add_base_branch(
         update_parser, 'Without a record, where the commits to fold in and the files to open start; with one, only '
-        'a new base when the one the CL\'s alias records no longer resolves',
+        'a new base when the one the CL\'s alias records no longer resolves', 'command',
         'Without a record it defaults to the nearest branch below the current one, or with the jj backend the '
         'nearest bookmark below the change; where that gives no one base, update says so and asks for -b')
     _add_dry_run(
@@ -468,7 +473,7 @@ Examples:
         'description.'
     )
     list_changes_parser.set_defaults(func=list_changes_command)
-    _add_base_branch(list_changes_parser, 'Base branch to compare against',
+    _add_base_branch(list_changes_parser, 'Base branch to compare against', 'parent',
                      'Defaults to HEAD~1, or with the jj backend the parent of the jj change')
     list_changes_parser.add_argument(
         '--porcelain', dest='quiet', action='store_true',
@@ -823,9 +828,8 @@ def _run_in_workspace(args: argparse.Namespace) -> int:
         check_no_interrupted_sync(args.workspace_dir)
         backend.check_on_sync_tip()
     if resolves_base(args):
-        implicit = getattr(args, 'implicit_base', False)
         args.base_branch, args.base_given = resolve_base(
-            args.base_branch, 'nearest' if implicit else 'parent', check=implicit)
+            args.base_branch, args.base_default, check=args.base_default == 'nearest')
 
     if getattr(args, 'no_alias', False):
         args.alias = None
@@ -884,8 +888,8 @@ def _always(args: argparse.Namespace) -> bool:
 
 
 def resolves_base(args: argparse.Namespace) -> bool:
-    """Whether the command line resolves -b; a parser with defers_base leaves a missing one to its command."""
-    return hasattr(args, 'base_branch') and not (args.base_branch is None and getattr(args, 'defers_base', False))
+    """Whether the command line resolves -b, which a command whose base default is its own resolves itself."""
+    return hasattr(args, 'base_default') and args.base_default != 'command'
 
 
 def _needs_clean_to_edit(args: argparse.Namespace) -> bool:

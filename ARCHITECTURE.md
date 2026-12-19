@@ -139,26 +139,28 @@ aliases. A switch for the test runs is a pytest option, such as `--require` or `
 - **`update.py`** - Updates an existing changelist, named by number or alias, once `check_own_pending` accepts it (once
   per per-commit run, not in its steps). With a record (`find_record`), it folds in the commits after the included
   ones, through `included.plan_update`, appending their subjects; without one, it merges the commits since `-b`, else
-  since the backend's `implicit_base` (`base.resolve_base`, left to it as its parser sets `defers_base`), into its
-  description by subject (`update_changelist`). Then `edit_and_shelve`, after a shelve the review tool an alias records
-  for the CL (`find_review`, looked up once and checked before shelving), through `push_review`, and the record's new
-  count. It opens files from the record's base commit, where the branch leaves the depot: a diff from the last included
-  commit would replay earlier updates' renames and deletes against what p4 has opened. `plan_update` refuses `-b` unless
-  it replaces a base that no longer resolves. A shelving update first runs `check_at_latest_revision` over the files
-  since there and the files opened in the CL, unless `--ignore-out-of-date` or a step. `UpdateJob` holds the options,
-  `PlanJob` plans and `CatchUpJob` inserts the catch-up commit. An update that shelves and opens files, with more than
-  one new commit or without a record, instead updates once per commit after the included ones, unless
-  `--no-per-commit` or the alias says to shelve once (`find_per_commit`), through a `PerCommitJob` of `UpdateJob`s
-  (`UpdateJob.step`), with `shelf_delay` between them, each step without `-b`, so it opens files from the record's base
-  commit too. A given `--per-commit` or `--no-per-commit` is recorded in every alias of the CL (`set_per_commit`).
-  Without `--shelve` or `--no-shelve`, `update` shelves a CL whose record has a shelf (`base_commit`), unless
-  `--no-edit`, and its refusal of out-of-date files then names `--no-shelve`. `--review` (or `--review-tool`) shelves,
-  first choosing the tool (`choose_review_tool`), which refuses what it can't take and finds a CL that is a review
-  already, by its alias or a Swarm keyword (`has_review_keyword`). Once the checks pass, right before the shelve,
-  `set_up_review` makes the CL a review: Swarm's keyword through `add_review_keyword`, and the tool recorded unstarted
-  in the CL's aliases (`record_review_tool`), which the shelve then runs with its `new` arguments, as `push_review` does
-  for a review whose tool hasn't run yet. Per-commit steps don't set it up again. Requires a clean
-  git workspace unless `--no-edit` is given.
+  since the backend's `implicit_base`, into its description by subject (`update_changelist`). It resolves its base
+  itself, right after the pending check (`base.resolve_base`, as its parser's base default is `command`): the nearest
+  is always checked, and a given `-b` only without a record, outside `--no-edit` and a per-commit run's steps. Then
+  `edit_and_shelve`, after a shelve the review tool an alias records for the CL (`find_review`, looked up once and
+  checked before shelving), through `push_review`, and the record's new count. It opens files from the record's base
+  commit, where the branch leaves the depot: a diff from the last included commit would replay earlier updates' renames
+  and deletes against what p4 has opened. `plan_update` refuses `-b` unless it replaces a base that no longer resolves.
+  A shelving update first runs `check_at_latest_revision` over the files since there and the files opened in the CL,
+  unless `--ignore-out-of-date` or a step. `UpdateJob` holds the options, `PlanJob` plans and `CatchUpJob` inserts the
+  catch-up commit. An update that shelves and opens files, with more than one new commit or without a record, instead
+  updates once per commit after the included ones, unless `--no-per-commit` or the alias says to shelve once
+  (`find_per_commit`), through a `PerCommitJob` of `UpdateJob`s (`UpdateJob.step`), with `shelf_delay` between them,
+  each step without `-b`, so it opens files from the record's base commit too. A given `--per-commit` or
+  `--no-per-commit` is recorded in every alias of the CL (`set_per_commit`). Without `--shelve` or `--no-shelve`,
+  `update` shelves a CL whose record has a shelf (`base_commit`), unless `--no-edit`, and its refusal of out-of-date
+  files then names `--no-shelve`. `--review` (or `--review-tool`) shelves, first choosing the tool
+  (`choose_review_tool`), which refuses what it can't take and finds a CL that is a review already, by its alias or a
+  Swarm keyword (`has_review_keyword`). Once the checks pass, right before the shelve, `set_up_review` makes the CL a
+  review: Swarm's keyword through `add_review_keyword`, and the tool recorded unstarted in the CL's aliases
+  (`record_review_tool`), which the shelve then runs with its `new` arguments, as `push_review` does for a review whose
+  tool hasn't run yet. Per-commit steps don't set it up again. Requires a clean git workspace unless `--no-edit` is
+  given.
 
 - **`included.py`** - The commits a changelist includes: `new_record` for `new`, and `plan_update`, which checks the
   included commits' identities (`Backend.commit_identities`), finds dropped ones, and works out where `update` starts
@@ -340,8 +342,9 @@ aliases. A switch for the test runs is a pytest option, such as `--require` or `
 
 ## Shared modules
 
-- **`base.py`** - `resolve_base`, the `Resolving base` job, which `cli` runs for every command with `-b`, and `update`
-  for a CL without a record.
+- **`base.py`** - `resolve_base`, the `Resolving base` job: the base as given, or the nearest below, and its check.
+  `cli` runs it for each command by the base default its parser names (`nearest` for `new` and `review`, checked;
+  `parent` for `list-changes`), and `update` runs it itself.
 
 - **`backend.py`** - The backend: what a command asks of the tool holding the change, as the `Backend` interface: the
   commit to read the change from (`revision`), the base (`resolve_base`, None for the default, and `implicit_base`, the

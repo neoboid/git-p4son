@@ -145,15 +145,13 @@ class TestCreateParser(unittest.TestCase):
         self.assertFalse(args.shelve)
         self.assertFalse(args.review)
 
-    def test_new_and_review_leave_the_base_to_the_backend_where_update_has_a_default(self):
-        """Left out, run_command takes new's and review's from the backend's implicit base."""
-        for command in ('new', 'review'):
-            args = self.parser.parse_args([command, '-m', 'Fix bug'])
-            self.assertEqual(
-                (args.base_branch, args.implicit_base), (None, True))
-        args = self.parser.parse_args(['update'])
-        self.assertEqual((args.base_branch, getattr(
-            args, 'implicit_base', False)), (None, False))
+    def test_each_command_with_a_base_names_its_default(self):
+        for argv, default in ((['new'], 'nearest'), (['review'], 'nearest'), (['update'], 'command'),
+                              (['list-changes'], 'parent')):
+            with self.subTest(argv=argv):
+                args = self.parser.parse_args(argv)
+                self.assertEqual(
+                    (args.base_branch, args.base_default), (None, default))
 
     def test_message_file(self):
         for command in ('new', 'update', 'review'):

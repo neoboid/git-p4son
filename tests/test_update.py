@@ -420,6 +420,17 @@ class TestUpdateWithRecordBase(UpdateTestCase):
         self.assertEqual(self.p4.pending['101'],
                          FEATURE_DESCRIPTION + ['3. Change c'])
 
+    def test_update_resolves_a_given_base_under_its_own_heading(self):
+        out = self.p4son_fails('update', '101', '-b', 'nope', message='nope')
+        self.assertLess(out.index('# Update CL 101'),
+                        out.index('# Resolving base'))
+        self.assertEqual(self.p4.pending['101'], FEATURE_DESCRIPTION)
+
+    def test_a_base_that_does_not_resolve_records_no_per_commit_choice(self):
+        self.p4son_fails('update', '101', '--no-per-commit',
+                         '-b', 'nope', message='nope')
+        self.assertTrue(find_per_commit('101', self.ws))
+
 
 class TestUpdatePerCommitByDefault(UpdateTestCase):
     """update of CL 101, which new recorded for the two commits on branch feature, two commits later."""

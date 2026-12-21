@@ -1,6 +1,6 @@
 """Scenarios for cherry-pick: syncing only the files of submitted changelists onto the sync branch."""
 
-from integration.harness import Workspace
+from integration.harness import Workspace, local_text
 
 README: dict[str, str | bytes] = {'proj/readme.txt': 'A project, reworded\n'}
 
@@ -84,7 +84,8 @@ def test_cherry_pick_rebases_the_working_change_on_jj_unless_told_not_to(workspa
     if workspace.backend == 'git':
         workspace.git('rebase', 'main')
     assert workspace.files() == {**_with(workspace, readme, 'readme.txt'),
-                                 'src/main.c': workspace.depot_files(fix)['src/main.c'], 'docs/note.txt': b'A note\n'}
+                                 'src/main.c': workspace.depot_files(fix)['src/main.c'],
+                                 'docs/note.txt': local_text('A note\n')}
     workspace.assert_clean()
 
 

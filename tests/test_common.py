@@ -225,6 +225,12 @@ def _raising(error):
     return on_pid
 
 
+def _end(pid):
+    """End the process pid, unless it has ended already."""
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGTERM)
+
+
 class TestStoppingAStreamedCommand(unittest.TestCase):
     """run_with_stream_output stops its command with an interrupt the command can clean up after."""
 
@@ -252,6 +258,22 @@ class TestStoppingAStreamedCommand(unittest.TestCase):
         self.assertEqual(str(error), 'abort')
         self.assertEqual(self.signals(), _INTERRUPTS)
         mock_log.error.assert_not_called()
+
+    def test_a_child_the_command_left_holding_its_output_does_not_hold_up_the_stop(self):
+        # As p4 leaves the server it started in rsh mode: the child inherits the command's output and outlives it.
+        code = ('import subprocess, sys, time\n'
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+                'print(child.pid, flush=True)\n'
+                'time.sleep(30)\n')
+
+        def fail(line, stream):
+            self.addCleanup(_end, int(line))
+            raise CommandError('abort')
+        start = time.monotonic()
+        with mock.patch('git_p4son.common.log'), self.assertRaises(CommandError):
+            run_with_stream_output(
+                [sys.executable, '-c', code], on_output=fail)
+        self.assertLess(time.monotonic() - start, 10)
 
     def started_processes(self):
         """The processes started from here on, as a list that fills."""

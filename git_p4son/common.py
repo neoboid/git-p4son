@@ -213,9 +213,10 @@ def run(command: list[str], cwd: str = '.', dry_run: bool = False,
 
 def _read_lines(pipe: IO[str], index: int,
                 output_queue: queue.SimpleQueue[tuple[int, str | None]]) -> None:
-    """Queue (index, line) for each line of pipe, then (index, None) at its end."""
-    for line in iter(pipe.readline, ''):
-        output_queue.put((index, line.rstrip()))
+    """Queue (index, line) for each line of pipe, then (index, None) at its end, and close it."""
+    with pipe:
+        for line in iter(pipe.readline, ''):
+            output_queue.put((index, line.rstrip()))
     output_queue.put((index, None))
 
 
@@ -403,6 +404,9 @@ def run_with_stream_output(command: list[str],
         except BaseException as error:
             # Ctrl-C or on_output raised: stop the subprocess rather than leave it running unobserved.
             log.stop_spinner()
+            # A child the command left may hold its output open: the readers close it at its end, as closing it here
+            # would wait for them.
+            process.stdout = process.stderr = None
             _stop(process, isinstance(error, KeyboardInterrupt))
             raise
 

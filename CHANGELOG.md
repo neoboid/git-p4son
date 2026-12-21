@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.0
+
 - `new` and `update` shelve once per commit by default; `--no-per-commit` shelves once, and the alias remembers it
 - `update` shelves a changelist that already has a shelf, unless given `--no-shelve`, and `--review` or
   `--review-tool` puts an existing changelist up for review

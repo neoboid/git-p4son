@@ -2,12 +2,12 @@
 
 ## Unreleased
 
-- `new` and `update` shelve once per commit by default, and the alias records `--no-per-commit` for later
-  updates
-- `update` shelves a changelist that has a shelf, as a review does; `--no-shelve` skips it
-- `update --review` and `--review-tool` put an existing changelist up for review
-- Faster jj commands, most on Windows, as each starts jj a few times less
-- `update` of a changelist without a record takes the commits since the branch below, not only the newest one
+- `new` and `update` shelve once per commit by default; `--no-per-commit` shelves once, and the alias remembers it
+- `update` shelves a changelist that already has a shelf, unless given `--no-shelve`, and `--review` or
+  `--review-tool` puts an existing changelist up for review
+- `update` of a changelist without a record takes the commits since the nearest branch or bookmark below, not only
+  the newest one
+- jj commands start faster, most on Windows, as each runs jj fewer times
 
 ## 0.16.0
 

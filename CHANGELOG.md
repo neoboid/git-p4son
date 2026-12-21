@@ -8,6 +8,7 @@
 - `update` of a changelist without a record takes the commits since the nearest branch or bookmark below, not only
   the newest one
 - jj commands start faster, most on Windows, as each runs jj fewer times
+- On Windows, resuming an interrupted sync also clears the temporary files p4 left beside the files it was writing
 
 ## 0.16.0
 

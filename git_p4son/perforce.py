@@ -589,8 +589,9 @@ _NOT_ON_CLIENT = ' - file(s) not on client.'
 
 
 # p4 writes a file under such a name beside it, then renames it into place once it is whole: tmp.<pid>.<pointer>.<n>,
-# the pointer printed as 0x and hex where p4 2025.1 was probed.
-_TEMP_FILE_RE = re.compile(r'^tmp\.\d+\.(0x)?[0-9a-fA-F]+\.\d+$')
+# the pointer printed as 0x and hex, where p4 2025.1 was probed on macOS, and t<pid>t<n>t<n>.tmp with 2026.2 on Windows.
+_TEMP_FILE_RE = re.compile(
+    r'^(tmp\.\d+\.(0x)?[0-9a-fA-F]+\.\d+|t\d+t\d+t\d+\.tmp)$')
 
 
 def is_p4_temp_file(name: str) -> bool:

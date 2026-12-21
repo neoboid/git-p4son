@@ -334,6 +334,12 @@ class TestP4TempFiles(unittest.TestCase):
         for name in ('tmp.txt', 'tmp.4242.1f2e3d', 'a/tmp.1.2.3', 'tmp.x.1.1'):
             self.assertFalse(is_p4_temp_file(name), name)
 
+    def test_names_p4_writes_a_file_under_on_windows(self):
+        for name in ('t38516t41924t57.tmp', 't6828t40800t319.tmp'):
+            self.assertTrue(is_p4_temp_file(name), name)
+        for name in ('t1t2.tmp', 'tat1t1.tmp', 't1t2t3.txt', 'notes.tmp', 'a/t1t2t3.tmp'):
+            self.assertFalse(is_p4_temp_file(name), name)
+
 
 class TestP4PrintStart(unittest.TestCase):
     @mock.patch('git_p4son.perforce.run_output_start')

@@ -68,15 +68,15 @@ aliases. A switch for the test runs is a pytest option, such as `--require` or `
   interruption is expected too. A listed tracked file clean in git that differs from the have-list, as after a
   `git reset --hard` or a local change p4 had not reached, is behind it, and so is one p4 deleted that is back, and one
   p4 added that is gone again, by a `git clean` or a checkout, which git sees neither changed nor tracked, so it is
-  judged for being missing; p4's leftovers (`_p4_leftovers`) are the `tmp.<pid>.<hex>.<n>` files beside the pass's files
-  and the pass's adds on disk that a `p4 sync -n` of them still lists as adds, and its deletes, which an abort's pass
-  adds back, (`p4_sync_pending`), unless the stored lists account for them as ignored or added on both sides, and only
-  when the file holds the start of the depot revision p4 was writing, compared over the first MiB of each, as the file
-  can be large (`p4_print_start`), as p4 leaves it, line endings aside, a UTF-16 file also in the UTF-8 that `p4 print`
-  gives a utf16 one in (`_utf16_as_utf8`), any other being the user's, found from p4, not git, so ignored folders too; a
-  symlink or a folder at such an add is refused before anything reads it
-  (`_refuse_links`, `_refuse_folders`), as the compare cannot read a link, nor a save keep one, and p4 cannot write the
-  add over a folder. Any other changed file is an intersync change, one the user made while the sync was interrupted
+  judged for being missing; p4's leftovers (`_p4_leftovers`) are the `tmp.<pid>.<hex>.<n>` or, on Windows,
+  `t<pid>t<n>t<n>.tmp` files beside the pass's files and the pass's adds on disk that a `p4 sync -n` of them still lists
+  as adds, and its deletes, which an abort's pass adds back, (`p4_sync_pending`), unless the stored lists account for
+  them as ignored or added on both sides, and only when the file holds the start of the depot revision p4 was writing,
+  compared over the first MiB of each, as the file can be large (`p4_print_start`), as p4 leaves it, line endings aside,
+  a UTF-16 file also in the UTF-8 that `p4 print` gives a utf16 one in (`_utf16_as_utf8`), any other being the user's,
+  found from p4, not git, so ignored folders too; a symlink or a folder at such an add is refused before anything reads
+  it (`_refuse_links`, `_refuse_folders`), as the compare cannot read a link, nor a save keep one, and p4 cannot write
+  the add over a folder. Any other changed file is an intersync change, one the user made while the sync was interrupted
   (`_Intersync`): once the hooks have run, `_save_intersync` commits each such file's content under `ours/`
   (`git.commit_files`, kept alive by `refs/git-p4son/intersync-changes`), and records the save; `_put_right` then puts
   the files back as the sync expects them (the have revision in the pass, else the recorded tip's content with
@@ -463,12 +463,12 @@ aliases. A switch for the test runs is a pytest option, such as `--require` or `
   client spec (`P4ClientSpec`, `ClobberMode`), local paths as file arguments (`p4_file_arg`, which escapes `@#%*`, for
   every `-x -` list through `_run_file_list`, `p4_off_have` (`p4 diff -se`) and `p4_sync_to_have`
   (`p4 sync -f <file>#have`, a revision after each escaped file) and `p4_sync_pending` (`p4 sync -n` over files) among
-  them; `is_p4_temp_file` tells the `tmp.<pid>.<hex>.<n>` names p4 writes a file under before renaming it into place;
-  `add -f` takes them raw), changelist specs, opened files and batched commands (`run_p4_batch`), reverts, shelving,
-  submitted changes and users, a changelist's status and owner (`describe_changelist`) and whether it is gone (one
-  `describe` each, as a batched one skips the changelist after a missing one), and `p4_sync`/`p4_sync_preview` with
-  `P4SyncOutputProcessor` parsing streamed progress (`parse_p4_sync_entry`) and raising `P4SyncClobberError` or
-  `P4SyncAbortError`.
+  them; `is_p4_temp_file` tells the `tmp.<pid>.<hex>.<n>` and `t<pid>t<n>t<n>.tmp` names p4 writes a file under before
+  renaming it into place; `add -f` takes them raw), changelist specs, opened files and batched commands
+  (`run_p4_batch`), reverts, shelving, submitted changes and users, a changelist's status and owner
+  (`describe_changelist`) and whether it is gone (one `describe` each, as a batched one skips the changelist after a
+  missing one), and `p4_sync`/`p4_sync_preview` with `P4SyncOutputProcessor` parsing streamed progress
+  (`parse_p4_sync_entry`) and raising `P4SyncClobberError` or `P4SyncAbortError`.
 
 - **`common.py`** - Shared utilities: the `CommandError` and `RunError` exceptions, subprocess execution (`run()`,
   `RunResult`), the first bytes of a command's output, ending it once read (`run_output_start()`, for `p4 print`),

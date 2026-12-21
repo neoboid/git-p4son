@@ -28,6 +28,9 @@ _KEPT_ENV = ('PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP'
              'LC_CTYPE')
 # How every p4d on a server root runs: its log in the root, and no journal.
 _P4D_FLAGS = ('-L', 'log', '-J', 'off')
+_P4D_WATCHDOG = Path(__file__).with_name('p4d_watchdog.py')
+# pythonw, as a console program p4 starts gets a console of its own, which opens a terminal window or tab.
+_WATCHDOG_PYTHON = Path(sys.executable).with_name('pythonw.exe')
 # p4d's defaults before 2026.1, which let any user in without a password and show p4 info's serverRoot.
 _OPEN_CONFIGURABLES = ('security=0', 'dm.user.noautocreate=0', 'dm.user.setinitialpasswd=1',
                        'dm.user.resetpassword=0', 'dm.user.hideinvalid=0', 'dm.info.hide=0', 'run.users.authorize=0')
@@ -408,12 +411,16 @@ def base_env(home: Path, path_prefix: list[Path]) -> dict[str, str]:
 
 @dataclass
 class Server:
-    """A p4d server root, run in rsh mode: each p4 command starts p4d on the root and it exits with the command."""
+    """A p4d server root, run in rsh mode: each p4 command starts p4d on the root, which ends with the command."""
     root: Path
 
     @property
     def port(self) -> str:
-        return f'rsh:p4d -r "{self.root}" {" ".join(_P4D_FLAGS)} -i'
+        p4d = f'p4d -r "{self.root}" {" ".join(_P4D_FLAGS)} -i'
+        if WINDOWS:
+            # There p4d outlives a p4 that is stopped, holding the root, so a watchdog ends it with its p4.
+            return f'rsh:"{_WATCHDOG_PYTHON}" -I -S "{_P4D_WATCHDOG}" {p4d}'
+        return f'rsh:{p4d}'
 
     @classmethod
     def create(cls, root: Path, env: dict[str, str]) -> 'Server':

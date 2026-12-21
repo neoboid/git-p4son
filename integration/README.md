@@ -49,8 +49,9 @@ root it creates back to the open defaults of earlier versions, so scenarios log 
   `@pytest.mark.backends('git')` to run it on one only.
 - **Scenario directories:** each scenario works in a short-named directory under pytest's temp dir, `sN`, which the
   failure report names. A scenario that passes is deleted after it; one that fails is kept. On Windows a p4d left
-  running on a scenario's root, as when p4 is killed mid-command over rsh, holds its files, and the scenario errors
-  at teardown, passing or not: a scenario that kills p4 mid-command stops the p4d it leaves. jj writes paths up to
+  running on a scenario's root holds its files, and the scenario errors at teardown, passing or not. There a p4
+  stopped or killed mid-command leaves its rsh p4d running, so each p4 starts p4d through `p4d_watchdog.py`, run by
+  `pythonw` so it opens no console, which ends the p4d once its p4 has exited. jj writes paths up to
   158 characters below a workspace, and on Windows it fails on a path over 259 characters, even with long paths
   enabled, so a scenario refuses a workspace deeper than 101 characters there; pass a shorter `--basetemp` then.
 

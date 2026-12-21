@@ -185,14 +185,16 @@ def test_a_file_p4_cannot_replace_stops_the_sync_and_a_plain_sync_finishes_it_on
     upstream = workspace.upstream.submit('guide', 'Edit the guide and the readme', write={
         'proj/docs/guide.txt': 'Guided\n', 'proj/readme.txt': 'A project, reworded\n'})
     synced = workspace.depot_files(upstream)
-    guide = workspace.files()['docs/guide.txt']
+    before = workspace.files()
     workspace.hold_file('docs/guide.txt')
 
     stopped = workspace.p4son('sync', check=False)
 
     assert stopped.failure is not None
-    assert workspace.files()['docs/guide.txt'] == guide
-    assert workspace.files()['readme.txt'] == synced['readme.txt']
+    assert workspace.files()['docs/guide.txt'] == before['docs/guide.txt']
+    # On Windows git-p4son stops p4 at the file it can't replace, before readme.txt; on macOS p4 goes on past it.
+    assert workspace.files()['readme.txt'] == (
+        before if WINDOWS else synced)['readme.txt']
     assert workspace.last_synced() == deletes
     assert (workspace.dir / '.git-p4son' / 'sync-progress.toml').exists()
 

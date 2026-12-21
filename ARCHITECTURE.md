@@ -474,10 +474,10 @@ aliases. A switch for the test runs is a pytest option, such as `--require` or `
   `RunResult`), the first bytes of a command's output, ending it once read (`run_output_start()`, for `p4 print`),
   real-time output streaming via threading (`run_with_stream_output()`, used by `p4 sync`, which `_stop` interrupts on
   an error or Ctrl-C with SIGINT, or on Windows with a Ctrl-Break to a process group of its own, and kills after 10
-  seconds or on a second Ctrl-C), commands run on the terminal (`run_interactive()`, used by review tools), commands
-  whose stdout is read while their stderr shows (`run_for_output()`, used by sync targets), `normalize_workspace_path`,
-  `workspace_path` (a path as a slash path from the workspace root), and `restoring` (the backends' `checkouts` return
-  through it).
+  seconds or on a second Ctrl-C, then leaves the pipes to the reader threads, as a child it left may hold them open),
+  commands run on the terminal (`run_interactive()`, used by review tools), commands whose stdout is read while their
+  stderr shows (`run_for_output()`, used by sync targets), `normalize_workspace_path`, `workspace_path` (a path as a
+  slash path from the workspace root), and `restoring` (the backends' `checkouts` return through it).
 
 ## Output and jobs
 
